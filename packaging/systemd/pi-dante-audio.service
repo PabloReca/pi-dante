@@ -10,6 +10,8 @@ StartLimitIntervalSec=0
 User=pi-dante
 StateDirectory=pi-dante
 Environment=HOME=/var/lib/pi-dante
+# Also needed right after installing, before the first boot.
+ExecStartPre=+/usr/bin/systemd-tmpfiles --create pi-dante.conf
 ExecStart=/usr/bin/pi-dante audio
 Restart=always
 RestartSec=2
