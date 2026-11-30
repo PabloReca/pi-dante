@@ -320,7 +320,7 @@ struct ClockExportGuard {
 }
 
 /// Run the PTP daemon. Logging must be set up already.
-pub async fn run(config: Config) {
+pub async fn run_daemon(config: Config) {
     let allowed_interfaces = config.ports.iter().map(|port|port.interface).collect::<Vec<_>>();
     let clock_identity = config.identity.unwrap_or(ClockIdentity(
         get_clock_id(&allowed_interfaces).expect("could not get clock identity"),

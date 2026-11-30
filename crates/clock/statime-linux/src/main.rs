@@ -14,5 +14,5 @@ struct Args {
 async fn main() {
     let args = Args::parse();
     let config = statime_linux::initialize_logging_parse_config(&args.config_file);
-    statime_linux::daemon::run(config).await;
+    statime_linux::daemon::run_daemon(config).await;
 }

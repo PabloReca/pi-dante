@@ -93,7 +93,7 @@ async fn main() {
         #[cfg(target_os = "linux")]
         Command::Clock { config } => {
             let config = statime_linux::initialize_logging_parse_config(&config);
-            statime_linux::daemon::run(config).await;
+            statime_linux::daemon::run_daemon(config).await;
         }
     }
 }
