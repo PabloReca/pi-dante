@@ -1,0 +1,16 @@
+# Inferno virtual device, 2x2
+pcm.inferno {
+	type inferno
+	NAME "RPi-Dante"
+	BIND_IP "eth0"
+	SAMPLE_RATE "48000"
+	RX_CHANNELS "2"
+	TX_CHANNELS "2"
+	RX_LATENCY_NS "10000000"
+	TX_LATENCY_NS "10000000"
+	CLOCK_PATH "/tmp/ptp-usrvclock"
+	hint {
+		show on
+		description "Inferno Dante 2x2"
+	}
+}

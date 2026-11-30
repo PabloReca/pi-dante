@@ -1,0 +1,16 @@
+loglevel = "info"
+sdo-id = 0
+domain = 0
+# Follower only: the clock comes from another device on the network
+slave-only = true
+priority1 = 255
+priority2 = 255
+virtual-system-clock = true
+virtual-system-clock-base = "monotonic_raw"
+usrvclock-export = true
+
+[[port]]
+interface = "eth0"
+network-mode = "ipv4"
+hardware-clock = "auto"
+protocol-version = "PTPv1"
