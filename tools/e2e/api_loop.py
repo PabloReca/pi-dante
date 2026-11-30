@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""Drive two devices only through the web API, then check that the tone made the round trip.
+
+Usage: api_loop.py <target/release> [interface]. Uses a simulated clock.
+"""
+import array, http.cookiejar, json, math, os, pathlib, subprocess, sys, tempfile, time, urllib.error, urllib.request
+
+BIN = pathlib.Path(sys.argv[1]).resolve()
+IFACE = sys.argv[2] if len(sys.argv) > 2 else "eth0"
+D = pathlib.Path(tempfile.mkdtemp())
+ENV = {**os.environ, "HOME": str(D)}
+procs = []
+
+
+def start(name, *args):
+    p = subprocess.Popen([str(a) for a in args], env=ENV, cwd=D, stdout=open(D / f"{name}.log", "a"), stderr=subprocess.STDOUT)
+    procs.append(p)
+    return p
+
+
+class Api:
+    def __init__(self, port):
+        self.url = f"http://127.0.0.1:{port}"
+        self.web = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+    def call(self, path, body=None):
+        data = None if body is None else json.dumps(body).encode()
+        r = urllib.request.Request(self.url + path, data, {"content-type": "application/json"})
+        try:
+            with self.web.open(r, timeout=8) as f:
+                return f.status, json.load(f)
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode()
+
+    def audio(self):
+        return self.call("/api/state")[1]["audio"]
+
+    def ok(self, body):
+        status, answer = self.call("/api/control", body)
+        assert status == 200, (body, status, answer)
+
+
+def until(what, f, seconds=40):
+    end = time.time() + seconds
+    while time.time() < end:
+        try:
+            if f():
+                print("ok:", what, flush=True)
+                return
+        except (OSError, TypeError, KeyError):
+            pass
+        time.sleep(0.5)
+    raise SystemExit(f"timed out: {what}")
+
+
+def main():
+    for n, mode, pid, port in (("a", "tone", 101, 14400), ("b", "loopback", 102, 14500)):
+        (D / f"state-{n}").mkdir()
+        (D / f"{n}.toml").write_text(
+            f'name = "pdtest-{n}"\ninterface = "{IFACE}"\nmode = "{mode}"\ntone_hz = 997.0\n'
+            f'clock_path = "{D}/clock"\ncontrol_socket = "{D}/{n}.sock"\nstate_dir = "{D}/state-{n}"\n'
+            f'inferno = {{ PROCESS_ID = "{pid}", ALT_PORT = "{port}" }}\n')
+    subprocess.run([BIN / "pi-dante", "set-password", "--file", D / "pw"], input="correct horse\n", text=True, check=True)
+
+    def daemon(n):
+        extra = ["--record", D / "rx.raw"] if n == "a" else []
+        return start(n, BIN / "pi-dante", "audio", "--config", D / f"{n}.toml", *extra)
+
+    daemon("a")
+    b = daemon("b")
+    api = {}
+    for n, port in (("a", 8801), ("b", 8802)):
+        start(f"web-{n}", BIN / "pi-dante", "web", "--listen", f"127.0.0.1:{port}", "--audio-socket", D / f"{n}.sock",
+              "--clock-socket", D / "none.sock", "--password-file", D / "pw")
+        api[n] = Api(port)
+
+    until("status before the clock", lambda: api["a"].audio()["clock_ready"] is False)
+    start("clock", BIN / "examples/fake_clock", D / "clock")
+    until("clock ready", lambda: api["a"].audio()["clock_ready"] and api["b"].audio()["clock_ready"])
+    assert api["a"].call("/api/control", {"cmd": "restart"})[0] == 401
+    for x in api.values():
+        assert x.call("/api/login", {"password": "correct horse"})[0] == 200
+    assert api["a"].call("/api/control", {"cmd": "subscribe", "rx": 3, "channel": "01", "device": "x"})[0] == 400
+
+    for n, other in (("a", "pdtest-b"), ("b", "pdtest-a")):
+        find = lambda: next((d["channels"] for d in api[n].audio()["devices"] if d["name"] == other), [])
+        until(f"{n} discovers {other}", lambda: len(find()) == 2)
+        print("   channels:", find())
+        for i, channel in enumerate(find()):
+            api[n].ok({"cmd": "subscribe", "rx": i + 1, "channel": channel, "device": other})
+    receiving = lambda n: all(c["source"]["state"] == "receiving" for c in api[n].audio()["rx"])
+    until("both receive", lambda: receiving("a") and receiving("b"))
+    until("meters show the tone", lambda: all(abs(c["peak_db"] + 20) < 0.5 for n in api for c in api[n].audio()["rx"]))
+    time.sleep(10)
+
+    api["a"].ok({"cmd": "unsubscribe", "rx": 2})
+    until("unsubscribe", lambda: api["a"].audio()["rx"][1].get("source") is None)
+    until("unsubscribed input is silent", lambda: api["a"].audio()["rx"][1]["peak_db"] is None or api["a"].audio()["rx"][1]["peak_db"] < -100)
+
+    api["b"].ok({"cmd": "set_mode", "mode": "tone"})
+    until("mode change stops the service", lambda: b.poll() is not None)
+    assert b.returncode == 0, b.returncode
+    daemon("b")
+    until("new mode and saved sources survive a restart", lambda: api["b"].audio()["mode"] == "tone" and receiving("b"))
+
+    x = array.array("i")
+    x.frombytes((D / "rx.raw").read_bytes()[:-8 & -8])
+    left = x[0::2]
+    first = next(i for i, v in enumerate(left) if abs(v) > 1e6)
+    s = left[first + 24000 : first + 24000 + 48000 * 6]
+    peak, k = max(map(abs, s)), 2 * math.cos(2 * math.pi * 997 / 48000)
+    bad = sum(abs(s[i + 1] + s[i - 1] - k * s[i]) > peak * 1e-4 + 1024 for i in range(1, len(s) - 1))
+    print(f"recorded tone: peak {peak / 2**31:.4f}, {len(s)} frames, {bad} glitches")
+    assert bad == 0 and abs(peak / 2**31 - 0.1) < 0.001
+    print("API test passed")
+
+
+try:
+    main()
+except BaseException:
+    for f in sorted(D.glob("*.log")):
+        print("---", f.name, "\n" + f.read_text()[-2500:])
+    raise
+finally:
+    for p in procs:
+        p.kill()

@@ -1,0 +1,106 @@
+export type Mode = 'usb' | 'loopback' | 'tone'
+export type SourceState = 'searching' | 'connecting' | 'receiving' | 'failed'
+
+export interface Source {
+  channel: string
+  device: string
+  state: SourceState
+}
+export interface Channel {
+  name: string
+  peak_db: number | null
+  source?: Source
+}
+export interface Stream {
+  open: boolean
+  active: boolean
+  drift_ppm: number
+  resyncs: number
+}
+export interface Audio {
+  name: string
+  version: string
+  mode: Mode
+  sample_rate: number
+  latency_ms: number
+  clock_ready: boolean
+  uptime_s: number
+  rx: Channel[]
+  tx: Channel[]
+  usb: { capture: Stream; playback: Stream } | null
+  devices: { name: string; channels: string[] }[]
+}
+export interface Usage {
+  used: number
+  total: number
+}
+export interface System {
+  model: string | null
+  hostname: string | null
+  kernel: string | null
+  uptime_s: number | null
+  load: number[] | null
+  cores: number[]
+  cpu_mhz: number | null
+  memory: Usage | null
+  disk: Usage | null
+  temperature_c: number | null
+  fan_rpm: number | null
+  power_w: number | null
+  throttled: {
+    undervoltage: boolean
+    frequency_capped: boolean
+    throttled: boolean
+    hot: boolean
+    since_boot: boolean
+  } | null
+  network: {
+    name: string
+    up: boolean
+    mbps: number | null
+    address: string | null
+    rx_bps: number
+    tx_bps: number
+    errors: number
+  }[]
+}
+export interface Clock {
+  port_state: string | null
+  identity: number[] | string | null
+  leader: number[] | string | null
+  offset: number | null
+  delay: number | null
+}
+export interface State {
+  system: System
+  audio: Audio | null
+  clock: Clock | null
+  auth: { password_set: boolean; logged_in: boolean }
+  version: string
+}
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message)
+  }
+}
+
+async function request(path: string, body?: unknown) {
+  const r = await fetch(path, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: body === undefined ? {} : { 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(8000),
+  })
+  const data = await r.json().catch(() => ({}))
+  if (!r.ok) throw new ApiError(r.status, data.error ?? r.statusText)
+  return data
+}
+
+export const getState = (): Promise<State> => request('/api/state')
+export const login = (password: string) => request('/api/login', { password })
+export const logout = () => request('/api/logout', {})
+export const control = (body: object) => request('/api/control', body)
