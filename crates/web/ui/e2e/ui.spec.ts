@@ -68,6 +68,12 @@ test('a lost leader is not shown as locked', async ({ page }) => {
   await expect(page.getByText('Locked')).toBeHidden()
 })
 
+test('leading counts as having a clock', async ({ page }) => {
+  await open(page, (s) => (s.clock.port_state = 'Master'))
+  await expect(page.getByText('Locked')).toBeVisible()
+  await expect(page.getByText('Leading')).toBeVisible()
+})
+
 test('nothing can be changed before logging in', async ({ page }) => {
   const { sent } = await open(page)
   await expect(page.getByLabel('Source RX 1')).toBeDisabled()

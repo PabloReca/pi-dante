@@ -1,7 +1,7 @@
 [package]
 name = "pi-dante"
 description = "USB and network audio daemon for the Raspberry Pi"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 authors = ["PabloReca"]
@@ -25,6 +25,7 @@ toml.workspace = true
 usrvclock.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+pi-dante-leader = { path = "../../clock/leader" }
 statime-linux = { path = "../../clock/statime-linux" }
 alsa-sys-all = { path = "../alsa-sys-all" }
 
@@ -49,5 +50,6 @@ systemd-units = [
     { unit-name = "pi-dante-clock", unit-scripts = "../../../packaging/systemd", enable = true, start = true },
     { unit-name = "pi-dante-audio", unit-scripts = "../../../packaging/systemd", enable = true, start = true },
     { unit-name = "pi-dante-web", unit-scripts = "../../../packaging/systemd", enable = true, start = true },
+    { unit-name = "pi-dante-leader", unit-scripts = "../../../packaging/systemd", enable = false, start = false },
     { unit-name = "pi-dante-usb", unit-scripts = "../../../packaging/systemd", enable = false, start = false },
 ]

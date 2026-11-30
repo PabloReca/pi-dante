@@ -19,7 +19,7 @@
   let sys = $derived(data?.system ?? null)
   let clock = $derived(data?.clock ?? null)
   // The audio keeps its last clock, so it alone cannot tell that the leader is gone.
-  let locked = $derived(!!audio?.clock_ready && clock?.port_state === 'Slave')
+  let locked = $derived(!!audio?.clock_ready && ['Slave', 'Master'].includes(clock?.port_state ?? ''))
 
   async function refresh() {
     try {

@@ -66,6 +66,16 @@ enum Command {
         #[arg(long, default_value = "/tmp/ptp-usrvclock")]
         socket: PathBuf,
     },
+    /// Give the network a PTPv1 clock while no other device does. For tests.
+    #[cfg(target_os = "linux")]
+    Lead {
+        #[arg(long, default_value = "eth0")]
+        interface: String,
+        #[arg(long, default_value = "/tmp/ptp-usrvclock")]
+        socket: PathBuf,
+        #[arg(long, default_value = pi_dante_control::CLOCK_SOCKET)]
+        status_socket: PathBuf,
+    },
     /// Run the web service.
     Web {
         #[arg(long, default_value = "0.0.0.0:80")]
@@ -147,6 +157,8 @@ async fn main() {
             let options = pi_dante_web::Options { audio_socket, clock_socket, password_file, root: "/".into() };
             pi_dante_web::serve(&listen, options).await.map_err(|e| format!("{listen}: {e}"))
         }
+        #[cfg(target_os = "linux")]
+        Command::Lead { interface, socket, status_socket } => lead(interface, socket, status_socket).await,
         Command::LabClock { socket } => lab_clock(socket),
         Command::SetPassword { file } => set_password(&file),
         Command::Usb { action, config } => usb_command(action, &config),
@@ -183,6 +195,34 @@ fn set_password(file: &Path) -> Result<(), String> {
     }
     println!("password saved");
     Ok(())
+}
+
+#[cfg(target_os = "linux")]
+async fn lead(interface: String, clock_socket: PathBuf, status_socket: PathBuf) -> Result<(), String> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let stop = Arc::new(AtomicBool::new(false));
+    let options = pi_dante_leader::Options { interface, clock_socket, status_socket: Some(status_socket) };
+    let worker = stop.clone();
+    let (done, finished) = oneshot::channel();
+    spawn("leader", true, move || {
+        let _ = done.send(pi_dante_leader::run(options, worker));
+    });
+    let mut finished = finished;
+    let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt()).expect("signal");
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signal");
+    let outcome = tokio::select! {
+        r = &mut finished => r,
+        _ = interrupt.recv() => { stop.store(true, Ordering::Relaxed); finished.await }
+        _ = terminate.recv() => { stop.store(true, Ordering::Relaxed); finished.await }
+    };
+    match outcome {
+        Ok(Ok(o)) => {
+            info!("leader: {o:?}");
+            Ok(())
+        }
+        Ok(Err(e)) => Err(format!("leader: {e}")),
+        Err(_) => Err("leader: stopped unexpectedly".into()),
+    }
 }
 
 fn lab_clock(socket: PathBuf) -> Result<(), String> {

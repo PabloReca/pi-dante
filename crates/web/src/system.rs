@@ -191,7 +191,7 @@ impl Reader {
             .map(|name| {
                 let base = format!("sys/class/net/{name}");
                 let stat = |f: &str| self.number(&format!("{base}/statistics/{f}")).unwrap_or(0);
-                let (rx, tx, errors) = (stat("rx_bytes"), stat("tx_bytes"), stat("rx_errors") + stat("tx_errors") + stat("rx_dropped"));
+                let (rx, tx, errors) = (stat("rx_bytes"), stat("tx_bytes"), stat("rx_errors") + stat("tx_errors"));
                 let old = self.bytes.insert(name.clone(), (rx, tx)).unwrap_or((rx, tx));
                 let rate = |a: u64, b: u64| if seconds > 0.0 { a.saturating_sub(b) as f64 * 8.0 / seconds } else { 0.0 };
                 Network {
@@ -297,6 +297,8 @@ mod tests {
         };
         put("proc/stat", "cpu  0 0 0 0\ncpu0 100 0 0 900 0 0 0 0\ncpu1 0 0 0 1000 0 0 0 0\n");
         put("sys/class/net/eth0/statistics/rx_bytes", "1000\n");
+        put("sys/class/net/eth0/statistics/rx_dropped", "282\n"); // unknown protocols, not errors
+        put("sys/class/net/eth0/statistics/rx_errors", "2\n");
         put("sys/class/net/eth0/operstate", "up\n");
         put("sys/class/net/eth0/speed", "1000\n");
         put("sys/class/net/lo/operstate", "up\n");
@@ -311,6 +313,7 @@ mod tests {
         assert_eq!((s.temperature_c, s.fan_rpm), (Some(39.5), Some(3000)));
         assert_eq!(s.network.len(), 1);
         let n = &s.network[0];
+        assert_eq!(n.errors, 2);
         assert!(n.up && n.mbps == Some(1000) && n.rx_bps > 1e5 && n.rx_bps <= 2.1e7, "{n:?}");
         fs::remove_dir_all(root).unwrap();
     }

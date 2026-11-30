@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, leader]
   pull_request:
   workflow_call:
 
@@ -52,6 +52,15 @@ jobs:
           python3 tools/e2e/check_tone.py
       - name: Two devices through the web API
         run: sudo python3 tools/e2e/api_loop.py target/release $(ip -o -4 route show default | awk '{print $5; exit}')
+
+  ptp:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v5
+      - run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev
+      - run: cargo build --release --locked -p pi-dante --bins
+      - name: Leader, follower and audio between two machines
+        run: sudo python3 tools/e2e/ptp.py target/release
 
   usb-loop:
     # The runner kernels have no snd-aloop, so this boots a regular Ubuntu kernel in a VM.
