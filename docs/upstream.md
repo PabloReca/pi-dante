@@ -19,4 +19,5 @@ Imported on 2026-11-30 as plain source, with no submodules or subtrees. This pro
 - Unused files removed: STM32 port, fuzzing, validation captures, upstream packaging, CI and docs.
 - `usrvclock`: the `now_computations` test no longer depends on how precisely `sleep` wakes up.
 - `statime-linux`: `main.rs` split into `daemon.rs`, so the daemon can run inside `pi-dante`.
+- `inferno-aoip`: `DeviceServer::subscription` added, to read the state of a receive channel.
 - No other changes to upstream Rust sources.

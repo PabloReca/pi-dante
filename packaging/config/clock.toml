@@ -14,3 +14,6 @@ interface = "eth0"
 network-mode = "ipv4"
 hardware-clock = "auto"
 protocol-version = "PTPv1"
+
+[observability]
+observation-path = "/run/pi-dante/clock.sock"

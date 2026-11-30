@@ -1,36 +1,45 @@
 mod clock;
 mod config;
+mod discovery;
 mod follow;
+mod gadget;
 #[cfg(target_os = "linux")]
 mod pcm;
 #[cfg(target_os = "linux")]
 mod usb;
 
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use clock::{Clock, SAMPLE_RATE};
-use config::{Config, Mode};
+use config::Config;
 use follow::follow;
-use inferno_aoip::device_server::{DeviceServer, ExternalBufferParameters, Sample, Settings};
-use log::{debug, info, warn};
+use inferno_aoip::device_server::{DeviceServer, ExternalBufferParameters, Sample, Settings, SubscriptionStatus};
+use log::{info, warn};
+use pi_dante_control::{AudioStatus, Channel, Mode, Request, Response, Source, SourceState, Stream, Usb};
 use pi_dante_engine::MediaRing;
 use std::{
-    fs::File,
-    io::{BufWriter, Write},
-    path::PathBuf,
-    sync::{Arc, OnceLock, RwLock},
+    fs::{self, File},
+    io::{BufRead, BufWriter, IsTerminal, Write},
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, OnceLock, RwLock},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 
 const RING_FRAMES: usize = 1 << 16;
 /// Audio this old has been sent or played already.
 const STALE_FRAMES: usize = RING_FRAMES / 4;
 /// Inferno reads transmit audio exactly at the media clock, so it must be written this far ahead.
 pub const TX_LEAD: usize = 480;
+const PASSWORD_FILE: &str = "/etc/pi-dante/web-password";
+const BOOT_CONFIG: &str = "/boot/firmware/config.txt";
+const LEVEL_INTERVAL: Duration = Duration::from_millis(10);
+/// Peak meters fall about 20 dB per second.
+const LEVEL_DECAY: f64 = 0.977;
 
 #[derive(Parser)]
-#[command(version, about = "USB and network audio daemon (unofficial, experimental)")]
+#[command(version, about = "USB and network audio for the Raspberry Pi (unofficial, experimental)")]
 struct Args {
     #[command(subcommand)]
     command: Command,
@@ -38,7 +47,7 @@ struct Args {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Run the audio daemon.
+    /// Run the audio service.
     Audio {
         #[arg(long, default_value = "/etc/pi-dante/audio.toml")]
         config: PathBuf,
@@ -46,12 +55,47 @@ enum Command {
         #[arg(long)]
         record: Option<PathBuf>,
     },
-    /// Run the network clock daemon.
+    /// Run the network clock service.
     #[cfg(target_os = "linux")]
     Clock {
         #[arg(long, default_value = "/etc/pi-dante/clock.toml")]
         config: PathBuf,
     },
+    /// Run the web service.
+    Web {
+        #[arg(long, default_value = "0.0.0.0:80")]
+        listen: String,
+        #[arg(long, default_value = pi_dante_control::AUDIO_SOCKET)]
+        audio_socket: PathBuf,
+        #[arg(long, default_value = pi_dante_control::CLOCK_SOCKET)]
+        clock_socket: PathBuf,
+        #[arg(long, default_value = PASSWORD_FILE)]
+        password_file: PathBuf,
+    },
+    /// Set the web password.
+    SetPassword {
+        #[arg(long, default_value = PASSWORD_FILE)]
+        file: PathBuf,
+    },
+    /// Manage the USB port.
+    Usb {
+        action: UsbAction,
+        #[arg(long, default_value = "/etc/pi-dante/audio.toml")]
+        config: PathBuf,
+    },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum UsbAction {
+    /// Switch the USB-C port to peripheral mode at the next boot.
+    Enable,
+    /// Undo "enable".
+    Disable,
+    /// Create the USB sound card.
+    Start,
+    /// Remove the USB sound card.
+    Stop,
+    Status,
 }
 
 fn buffers(ring: &MediaRing, valid: &Arc<RwLock<bool>>) -> Vec<ExternalBufferParameters<Sample>> {
@@ -79,24 +123,204 @@ fn spawn(name: &str, realtime: bool, f: impl FnOnce() + Send + 'static) {
 
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() {
-    match Args::parse().command {
-        Command::Audio { config, record } => {
-            env_logger::init_from_env(env_logger::Env::default().default_filter_or("info"));
-            match Config::load(&config) {
-                Ok(c) => run(c, record).await,
-                Err(e) => {
-                    eprintln!("{e}");
-                    std::process::exit(2);
-                }
+    let command = Args::parse().command;
+    #[cfg(target_os = "linux")]
+    if let Command::Clock { config } = &command {
+        let config = statime_linux::initialize_logging_parse_config(config);
+        return statime_linux::daemon::run_daemon(config).await;
+    }
+    env_logger::init_from_env(env_logger::Env::default().default_filter_or("info"));
+    let result = match command {
+        Command::Audio { config, record } => match Config::load(&config) {
+            Ok(c) => {
+                run(c, record).await;
+                Ok(())
             }
+            Err(e) => Err(e),
+        },
+        Command::Web { listen, audio_socket, clock_socket, password_file } => {
+            let options = pi_dante_web::Options { audio_socket, clock_socket, password_file, root: "/".into() };
+            pi_dante_web::serve(&listen, options).await.map_err(|e| format!("{listen}: {e}"))
         }
+        Command::SetPassword { file } => set_password(&file),
+        Command::Usb { action, config } => usb_command(action, &config),
         #[cfg(target_os = "linux")]
-        Command::Clock { config } => {
-            let config = statime_linux::initialize_logging_parse_config(&config);
-            statime_linux::daemon::run_daemon(config).await;
+        Command::Clock { .. } => unreachable!(),
+    };
+    if let Err(e) = result {
+        eprintln!("{e}");
+        std::process::exit(2);
+    }
+}
+
+fn set_password(file: &Path) -> Result<(), String> {
+    let io = |e: std::io::Error| format!("{}: {e}", file.display());
+    let password = if std::io::stdin().is_terminal() {
+        let p = rpassword::prompt_password("New web password: ").map_err(io)?;
+        if rpassword::prompt_password("Again: ").map_err(io)? != p {
+            return Err("the passwords differ".into());
+        }
+        p
+    } else {
+        let mut line = String::new();
+        std::io::stdin().lock().read_line(&mut line).map_err(io)?;
+        line.trim_end_matches(['\r', '\n']).to_owned()
+    };
+    let hash = pi_dante_web::auth::hash(&password)?;
+    let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o640).open(file).map_err(io)?;
+    f.set_permissions(fs::Permissions::from_mode(0o640)).map_err(io)?;
+    writeln!(f, "{hash}").map_err(io)?;
+    // Readable by the web service, which runs in the group of the directory.
+    let group = unsafe { libc::getgrnam(c"pi-dante".as_ptr()) };
+    if !group.is_null() {
+        std::os::unix::fs::chown(file, None, Some(unsafe { (*group).gr_gid })).map_err(io)?;
+    }
+    println!("password saved");
+    Ok(())
+}
+
+fn systemctl(args: &[&str]) {
+    let ok = std::process::Command::new("systemctl").args(args).status().is_ok_and(|s| s.success());
+    if !ok {
+        eprintln!("systemctl {} failed", args.join(" "));
+    }
+}
+
+fn usb_command(action: UsbAction, config: &Path) -> Result<(), String> {
+    let gadget = |channels| gadget::Gadget::new("/sys", channels);
+    match action {
+        UsbAction::Enable | UsbAction::Disable => {
+            let on = matches!(action, UsbAction::Enable);
+            let changed = gadget::edit_boot(Path::new(BOOT_CONFIG), on)?;
+            systemctl(&[if on { "enable" } else { "disable" }, "pi-dante-usb.service"]);
+            println!("{}", if changed { "done; reboot to apply" } else { "already set" });
+            if on {
+                println!("Warning: do not connect a computer while the Pi is powered by PoE unless the cable or HAT keeps both 5 V supplies apart.");
+            }
+            Ok(())
+        }
+        UsbAction::Start => {
+            let channels = Config::load(config)?.channels;
+            let _ = std::process::Command::new("modprobe").arg("libcomposite").status();
+            let serial = fs::read_to_string("/proc/device-tree/serial-number").unwrap_or_default();
+            gadget(channels).start(serial.trim_end_matches('\0'))
+        }
+        UsbAction::Stop => gadget(2).stop().map_err(|e| e.to_string()),
+        UsbAction::Status => {
+            let g = gadget(2);
+            println!("controller: {}", g.controller().as_deref().unwrap_or("none (port not in peripheral mode)"));
+            println!("sound card: {}", if g.running() { "running" } else { "stopped" });
+            println!("computer: {}", g.state().as_deref().unwrap_or("unknown"));
+            Ok(())
         }
     }
 }
+
+#[derive(Default)]
+struct Levels {
+    rx: Vec<f64>,
+    tx: Vec<f64>,
+}
+
+fn decibels(peak: f64) -> Option<f64> {
+    (peak >= 1.0).then(|| 20.0 * (peak / i32::MAX as f64).log10())
+}
+
+/// What the control socket can see and do.
+struct Daemon {
+    config: Config,
+    server: DeviceServer,
+    start: Arc<OnceLock<usize>>,
+    levels: Arc<Mutex<Levels>>,
+    capture: Arc<Mutex<Stream>>,
+    playback: Arc<Mutex<Stream>>,
+    table: Arc<Mutex<discovery::Table>>,
+    began: Instant,
+}
+
+impl Daemon {
+    fn status(&self) -> AudioStatus {
+        let levels = self.levels.lock().unwrap();
+        let info = &self.server.self_info;
+        let channel = |names: &[inferno_aoip::device_info::Channel], i: usize, peaks: &[f64]| Channel {
+            name: names[i].friendly_name.read().unwrap().clone(),
+            peak_db: peaks.get(i).and_then(|p| decibels(*p)),
+            source: None,
+        };
+        let rx = (0..info.rx_channels.len())
+            .map(|i| {
+                let mut c = channel(&info.rx_channels, i, &levels.rx);
+                c.source = self.server.subscription(i).map(|s| Source {
+                    state: match s.status {
+                        s if s.is_receiving() => SourceState::Receiving,
+                        SubscriptionStatus::InProgress => SourceState::Connecting,
+                        SubscriptionStatus::Unresolved => SourceState::Searching,
+                        _ => SourceState::Failed,
+                    },
+                    channel: s.tx_channel_name,
+                    device: s.tx_hostname,
+                });
+                c
+            })
+            .collect();
+        AudioStatus {
+            name: self.config.name.clone(),
+            version: env!("CARGO_PKG_VERSION").into(),
+            mode: self.config.mode,
+            sample_rate: SAMPLE_RATE,
+            latency_ms: self.config.latency_ms,
+            clock_ready: self.start.get().is_some(),
+            uptime_s: self.began.elapsed().as_secs(),
+            rx,
+            tx: (0..info.tx_channels.len()).map(|i| channel(&info.tx_channels, i, &levels.tx)).collect(),
+            usb: (self.config.mode == Mode::Usb).then(|| Usb {
+                capture: self.capture.lock().unwrap().clone(),
+                playback: self.playback.lock().unwrap().clone(),
+            }),
+            devices: self.table.lock().unwrap().devices(&self.config.name),
+        }
+    }
+
+    /// Returns the answer, and whether to restart.
+    async fn handle(&self, request: Request) -> (Response, bool) {
+        let fail = |e: String| (Response { error: Some(e), ..Default::default() }, false);
+        let ok = |restart| (Response::default(), restart);
+        let check = |rx: usize| match rx {
+            1.. if rx <= self.config.channels => Ok(rx - 1),
+            _ => Err(format!("there is no receive channel {rx}")),
+        };
+        match request {
+            Request::Status {} => (Response { status: Some(self.status()), error: None }, false),
+            Request::Subscribe { rx, channel, device } => {
+                // Names become one DNS label of at most 63 bytes.
+                if channel.is_empty() || device.is_empty() || channel.len() + device.len() > 62 || channel.contains('@') {
+                    return fail("bad channel or device name".into());
+                }
+                match check(rx) {
+                    Ok(i) => {
+                        self.server.subscribe(i, &channel, &device).await;
+                        ok(false)
+                    }
+                    Err(e) => fail(e),
+                }
+            }
+            Request::Unsubscribe { rx } => match check(rx) {
+                Ok(i) => {
+                    self.server.unsubscribe(i).await;
+                    ok(false)
+                }
+                Err(e) => fail(e),
+            },
+            Request::SetMode { mode } => match self.config.save_mode(mode) {
+                Ok(()) => ok(true),
+                Err(e) => fail(e),
+            },
+            Request::Restart {} => ok(true),
+        }
+    }
+}
+
+type Call = (Request, oneshot::Sender<Response>);
 
 async fn run(config: Config, record: Option<PathBuf>) {
     let settings = Settings::new("pi-dante", "pi-dante", None, &config.inferno_settings());
@@ -109,48 +333,124 @@ async fn run(config: Config, record: Option<PathBuf>) {
     let (tx_start, tx_started) = oneshot::channel();
     server.receive_to_external_buffer(buffers(rx, &valid), rx_started, Default::default(), None).await;
     server.transmit_from_external_buffer(buffers(tx, &valid), tx_started, Default::default(), None).await;
+    for s in &config.subscriptions {
+        server.subscribe(s.rx - 1, &s.channel, &s.device).await;
+    }
 
-    let mut clock = Clock::new(&server, start.clone());
+    let table = Arc::new(Mutex::new(discovery::Table::default()));
+    let discovery = discovery::start(server.self_info.ip_address, table.clone());
+    if let Err(e) = &discovery {
+        warn!("cannot look for other devices: {e}");
+    }
+    let capture = Arc::new(Mutex::new(Stream::default()));
+    let playback = Arc::new(Mutex::new(Stream::default()));
+    let levels = Arc::new(Mutex::new(Levels::default()));
+    let daemon = Daemon {
+        server,
+        start: start.clone(),
+        levels: levels.clone(),
+        capture: capture.clone(),
+        playback: playback.clone(),
+        table,
+        began: Instant::now(),
+        config: config.clone(),
+    };
+
+    let (calls, mut inbox) = mpsc::channel::<Call>(16);
+    let socket = config.control_socket.clone();
+    tokio::spawn(async move {
+        let served = pi_dante_control::serve(&socket, move |request| {
+            let calls = calls.clone();
+            async move {
+                let (answer, answered) = oneshot::channel();
+                let _ = calls.send((request, answer)).await;
+                answered.await.unwrap_or_else(|_| Response { error: Some("stopping".into()), ..Default::default() })
+            }
+        });
+        if let Err(e) = served.await {
+            warn!("no control socket at {}: {e}", socket.display());
+        }
+    });
+
+    let mut clock = Clock::new(&daemon.server, start.clone());
+    let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt()).expect("signal");
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signal");
+    let mut pending = Some((rx_start, tx_start));
+    let mut inbox_open = true;
     info!("waiting for the network clock");
-    let stop = tokio::signal::ctrl_c();
-    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signal");
-    tokio::pin!(stop);
-    let now = loop {
-        if let Some(now) = clock.absolute() {
-            break now;
+    loop {
+        if let (Some(now), true) = (clock.absolute(), pending.is_some()) {
+            let (rx_start, tx_start) = pending.take().unwrap();
+            start.set(now).expect("start is set once");
+            let _ = rx_start.send(now);
+            let _ = tx_start.send(now);
+            info!("network clock ready");
+            start_audio(&daemon.server, &config, rx, tx, &start, &levels, &capture, &playback, record.clone());
         }
         tokio::select! {
-            _ = tokio::time::sleep(Duration::from_millis(100)) => {}
-            _ = &mut stop => return,
-            _ = term.recv() => return,
+            _ = tokio::time::sleep(Duration::from_millis(100)), if pending.is_some() => {}
+            call = inbox.recv(), if inbox_open => match call {
+                Some((request, answer)) => {
+                    let (response, restart) = daemon.handle(request).await;
+                    let _ = answer.send(response);
+                    if restart {
+                        info!("restart requested");
+                        // Let the answer reach the caller.
+                        tokio::time::sleep(Duration::from_millis(200)).await;
+                        break;
+                    }
+                }
+                None => inbox_open = false,
+            },
+            _ = interrupt.recv() => break,
+            _ = terminate.recv() => break,
         }
-    };
-    start.set(now).expect("start is set once");
-    let _ = rx_start.send(now);
-    let _ = tx_start.send(now);
-    info!("network clock ready");
+    }
+    if pending.is_some() {
+        // Nothing is running yet, and the receiver cannot stop before it starts.
+        std::process::exit(0);
+    }
+    *valid.write().unwrap() = false;
+    daemon.server.shutdown().await;
+    drop(discovery);
+}
 
+#[allow(clippy::too_many_arguments)]
+fn start_audio(
+    server: &DeviceServer,
+    config: &Config,
+    rx: &'static Arc<MediaRing>,
+    tx: &'static Arc<MediaRing>,
+    start: &Arc<OnceLock<usize>>,
+    levels: &Arc<Mutex<Levels>>,
+    capture: &Arc<Mutex<Stream>>,
+    playback: &Arc<Mutex<Stream>>,
+    record: Option<PathBuf>,
+) {
     for ring in [rx, tx] {
         let ring = ring.clone();
-        let clock = Clock::new(&server, start.clone());
+        let clock = Clock::new(server, start.clone());
         spawn("cleaner", false, move || {
             follow(clock, STALE_FRAMES, RING_FRAMES / 2, |from, to| ring.clear(from, to.wrapping_sub(from)))
         });
     }
     {
-        let mut clock = Clock::new(&server, start.clone());
+        let mut clock = Clock::new(server, start.clone());
+        let levels = levels.clone();
         spawn("levels", false, move || loop {
-            thread::sleep(Duration::from_secs(5));
+            thread::sleep(LEVEL_INTERVAL);
             let Some(now) = clock.position() else { continue };
-            debug!(
-                "peaks at {now}: rx {:?} rx-all {:?} tx {:?} tx-all {:?}",
-                rx.peaks(now, 480), rx.peaks(0, RING_FRAMES), tx.peaks(now, 480), tx.peaks(0, RING_FRAMES)
-            );
+            let mut l = levels.lock().unwrap();
+            let fall = |old: &[f64], new: Vec<u32>| -> Vec<f64> {
+                new.iter().enumerate().map(|(i, p)| (*p as f64).max(old.get(i).unwrap_or(&0.0) * LEVEL_DECAY)).collect()
+            };
+            l.rx = fall(&l.rx, rx.peaks(now, TX_LEAD));
+            l.tx = fall(&l.tx, tx.peaks(now, TX_LEAD));
         });
     }
     match config.mode {
         Mode::Tone => {
-            let (ring, clock, hz, ch) = (tx.clone(), Clock::new(&server, start.clone()), config.tone_hz, config.channels);
+            let (ring, clock, hz, ch) = (tx.clone(), Clock::new(server, start.clone()), config.tone_hz, config.channels);
             spawn("tone", true, move || {
                 let w = 2.0 * std::f64::consts::PI * hz / SAMPLE_RATE as f64;
                 follow(clock, TX_LEAD.wrapping_neg(), RING_FRAMES / 2, |from, to| {
@@ -165,7 +465,7 @@ async fn run(config: Config, record: Option<PathBuf>) {
             });
         }
         Mode::Loopback => {
-            let (input, output, clock) = (rx.clone(), tx.clone(), Clock::new(&server, start.clone()));
+            let (input, output, clock) = (rx.clone(), tx.clone(), Clock::new(server, start.clone()));
             spawn("loopback", true, move || {
                 follow(clock, 96, RING_FRAMES / 2, |from, to| {
                     let mut block = vec![0; to.wrapping_sub(from) * input.channels()];
@@ -176,16 +476,16 @@ async fn run(config: Config, record: Option<PathBuf>) {
         }
         #[cfg(target_os = "linux")]
         Mode::Usb => {
-            let (d, c, r) = (config.device.clone(), Clock::new(&server, start.clone()), tx.clone());
-            spawn("capture", true, move || usb::capture(d, c, r));
-            let (d, c, r) = (config.device.clone(), Clock::new(&server, start.clone()), rx.clone());
-            spawn("playback", true, move || usb::playback(d, c, r));
+            let (d, c, r, s) = (config.device.clone(), Clock::new(server, start.clone()), tx.clone(), capture.clone());
+            spawn("capture", true, move || usb::capture(d, c, r, s));
+            let (d, c, r, s) = (config.device.clone(), Clock::new(server, start.clone()), rx.clone(), playback.clone());
+            spawn("playback", true, move || usb::playback(d, c, r, s));
         }
         #[cfg(not(target_os = "linux"))]
         Mode::Usb => warn!("USB mode needs Linux"),
     }
     if let (Some(path), false) = (record, config.mode == Mode::Loopback) {
-        let (ring, clock) = (rx.clone(), Clock::new(&server, start.clone()));
+        let (ring, clock) = (rx.clone(), Clock::new(server, start.clone()));
         let mut file = BufWriter::new(File::create(&path).expect("cannot create the recording"));
         spawn("record", false, move || {
             follow(clock, 480, RING_FRAMES / 2, |from, to| {
@@ -198,14 +498,4 @@ async fn run(config: Config, record: Option<PathBuf>) {
             })
         });
     }
-    for s in &config.subscriptions {
-        server.subscribe(s.rx - 1, &s.channel, &s.device).await;
-    }
-
-    tokio::select! {
-        _ = &mut stop => {}
-        _ = term.recv() => {}
-    }
-    *valid.write().unwrap() = false;
-    server.shutdown().await;
 }

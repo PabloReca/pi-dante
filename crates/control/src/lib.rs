@@ -128,11 +128,9 @@ pub async fn call(path: &Path, request: &Request) -> io::Result<Response> {
 pub async fn read_clock(path: &Path) -> io::Result<serde_json::Value> {
     timed(async {
         let s = UnixStream::connect(path).await?;
-        // The clock service prefixes the document with its length.
         let mut out = Vec::new();
         s.take(MAX_MESSAGE).read_to_end(&mut out).await?;
-        let start = out.iter().position(|b| *b == b'{').ok_or_else(|| invalid("no JSON"))?;
-        serde_json::from_slice(&out[start..]).map_err(invalid)
+        serde_json::from_slice(&out).map_err(invalid)
     })
     .await
 }

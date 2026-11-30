@@ -43,6 +43,7 @@ pub(crate) mod tx_multicasts;
 pub use crate::common::{Clock, ClockDiff, Sample};
 pub use crate::media_clock::{MediaClock, RealTimeClockReceiver};
 pub use crate::ring_buffer::{new_owned, ExternalBufferParameters, PositionReportDestination, RBInput};
+pub use channels_subscriber::{SubscriptionInfo, SubscriptionStatus};
 pub use settings::Settings;
 pub type AtomicSample = atomic::Atomic<Sample>;
 
@@ -389,6 +390,11 @@ impl DeviceServer {
     } else {
       warn!("cannot unsubscribe: receiver not started");
     }
+  }
+
+  /// Current subscription of a receive channel.
+  pub fn subscription(&self, local_channel_index: usize) -> Option<SubscriptionInfo> {
+    self.channels_subscriber.as_ref()?.channel_status(local_channel_index)
   }
 
   pub fn get_realtime_clock_receiver(&self) -> RealTimeClockReceiver {

@@ -1,16 +1,6 @@
+use pi_dante_control::Mode;
 use serde::Deserialize;
-use std::{collections::BTreeMap, path::Path};
-
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum Mode {
-    /// Bridge the network and a local audio device.
-    Usb,
-    /// Send what is received back to the network.
-    Loopback,
-    /// Send a test tone.
-    Tone,
-}
+use std::{collections::BTreeMap, fs, path::{Path, PathBuf}};
 
 #[derive(Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
@@ -35,6 +25,9 @@ pub struct Config {
     /// ALSA device of the USB gadget.
     pub device: String,
     pub tone_hz: f64,
+    pub control_socket: PathBuf,
+    /// Where settings changed from the web are kept.
+    pub state_dir: PathBuf,
     pub subscriptions: Vec<Subscription>,
     /// Extra Inferno settings, such as PROCESS_ID or ALT_PORT.
     pub inferno: BTreeMap<String, String>,
@@ -51,6 +44,8 @@ impl Default for Config {
             clock_path: "/tmp/ptp-usrvclock".into(),
             device: "hw:UAC2Gadget".into(),
             tone_hz: 1000.0,
+            control_socket: pi_dante_control::AUDIO_SOCKET.into(),
+            state_dir: "/var/lib/pi-dante".into(),
             subscriptions: Vec::new(),
             inferno: BTreeMap::new(),
         }
@@ -74,7 +69,26 @@ impl Config {
 
     pub fn load(path: &Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        Self::parse(&text).map_err(|e| format!("{}: {e}", path.display()))
+        let mut c = Self::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+        if let Some(mode) = c.saved_mode() {
+            c.mode = mode;
+        }
+        Ok(c)
+    }
+
+    fn mode_file(&self) -> PathBuf {
+        self.state_dir.join("mode.json")
+    }
+
+    /// Mode chosen from the web, which wins over the settings file.
+    fn saved_mode(&self) -> Option<Mode> {
+        serde_json::from_str(&fs::read_to_string(self.mode_file()).ok()?).ok()
+    }
+
+    pub fn save_mode(&self, mode: Mode) -> Result<(), String> {
+        let tmp = self.state_dir.join("mode.json.new");
+        let text = serde_json::to_string(&mode).map_err(|e| e.to_string())?;
+        fs::write(&tmp, text).and_then(|_| fs::rename(&tmp, self.mode_file())).map_err(|e| format!("cannot save the mode: {e}"))
     }
 
     pub fn inferno_settings(&self) -> BTreeMap<String, String> {
@@ -105,6 +119,21 @@ mod tests {
         let c = Config::parse("").unwrap();
         assert_eq!((c.mode, c.channels), (Mode::Usb, 2));
         assert_eq!(c.inferno_settings()["RX_LATENCY_NS"], "10000000");
+    }
+
+    #[test]
+    fn saved_mode_wins() {
+        let dir = std::env::temp_dir().join(format!("pi-dante-mode-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("audio.toml");
+        fs::write(&file, format!("mode = \"loopback\"\nstate_dir = {:?}", dir)).unwrap();
+        let c = Config::load(&file).unwrap();
+        assert_eq!(c.mode, Mode::Loopback);
+        c.save_mode(Mode::Tone).unwrap();
+        assert_eq!(Config::load(&file).unwrap().mode, Mode::Tone);
+        fs::write(dir.join("mode.json"), "garbage").unwrap();
+        assert_eq!(Config::load(&file).unwrap().mode, Mode::Loopback);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

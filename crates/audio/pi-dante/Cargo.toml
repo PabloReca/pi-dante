@@ -1,7 +1,7 @@
 [package]
 name = "pi-dante"
 description = "USB and network audio daemon for the Raspberry Pi"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 authors = ["PabloReca"]
@@ -13,8 +13,13 @@ env_logger = "0.11"
 inferno_aoip = { path = "../inferno-aoip" }
 libc.workspace = true
 log.workspace = true
+pi-dante-control = { path = "../../control" }
 pi-dante-engine = { path = "../engine" }
+pi-dante-web = { path = "../../web" }
+rpassword = "7"
+searchfire = { path = "../searchfire" }
 serde.workspace = true
+serde_json.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "sync", "time"] }
 toml.workspace = true
 
@@ -38,10 +43,13 @@ assets = [
     ["../../../packaging/config/audio.toml", "etc/pi-dante/", "644"],
     ["../../../packaging/config/clock.toml", "etc/pi-dante/", "644"],
     ["../../../packaging/sysusers/pi-dante.conf", "usr/lib/sysusers.d/", "644"],
+    ["../../../packaging/tmpfiles/pi-dante.conf", "usr/lib/tmpfiles.d/", "644"],
     ["../../../LICENSE", "usr/share/doc/pi-dante/", "644"],
     ["../../../CREDITS.md", "usr/share/doc/pi-dante/", "644"],
 ]
 systemd-units = [
     { unit-name = "pi-dante-clock", unit-scripts = "../../../packaging/systemd", enable = true, start = true },
     { unit-name = "pi-dante-audio", unit-scripts = "../../../packaging/systemd", enable = true, start = true },
+    { unit-name = "pi-dante-web", unit-scripts = "../../../packaging/systemd", enable = true, start = true },
+    { unit-name = "pi-dante-usb", unit-scripts = "../../../packaging/systemd", enable = false, start = false },
 ]

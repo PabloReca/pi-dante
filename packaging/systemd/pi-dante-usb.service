@@ -1,0 +1,12 @@
+[Unit]
+Description=pi-dante USB sound card
+Before=pi-dante-audio.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=true
+ExecStart=/usr/bin/pi-dante usb start
+ExecStop=/usr/bin/pi-dante usb stop
+
+[Install]
+WantedBy=multi-user.target

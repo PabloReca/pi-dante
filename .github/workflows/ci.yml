@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, web]
   pull_request:
   workflow_call:
 
@@ -17,7 +17,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev
       - run: cargo build --workspace --locked
       - run: cargo test --workspace --locked --lib --bins
-      - run: bash -n packaging/*.sh tools/e2e/*.sh
+      - run: bash -n tools/e2e/*.sh
 
   network-loop:
     runs-on: ubuntu-24.04-arm
