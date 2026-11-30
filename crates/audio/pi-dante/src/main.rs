@@ -492,10 +492,11 @@ fn start_audio(
         }
         #[cfg(target_os = "linux")]
         Mode::Usb => {
+            let latency = (config.latency_ms * SAMPLE_RATE as f64 / 1000.0) as usize;
             let (d, c, r, s) = (config.device.clone(), Clock::new(server, start.clone()), tx.clone(), capture.clone());
-            spawn("capture", true, move || usb::capture(d, c, r, s));
+            spawn("capture", true, move || usb::capture(d, latency, c, r, s));
             let (d, c, r, s) = (config.device.clone(), Clock::new(server, start.clone()), rx.clone(), playback.clone());
-            spawn("playback", true, move || usb::playback(d, c, r, s));
+            spawn("playback", true, move || usb::playback(d, latency, c, r, s));
         }
         #[cfg(not(target_os = "linux"))]
         Mode::Usb => warn!("USB mode needs Linux"),

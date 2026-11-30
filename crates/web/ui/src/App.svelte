@@ -211,6 +211,7 @@
             <dt>{label}</dt><dd>{streamState(stream)}</dd>
             <dt>{t.drift}</dt><dd>{stream.active ? `${fixed(stream.drift_ppm, 1)} ppm` : '–'}</dd>
             <dt>{t.resyncs}</dt><dd>{stream.resyncs}</dd>
+            <dt>{t.xruns}</dt><dd>{stream.xruns}</dd>
           </dl>
         {/each}
       </section>

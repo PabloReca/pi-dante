@@ -95,6 +95,9 @@ pub struct Stream {
     pub active: bool,
     pub drift_ppm: f64,
     pub resyncs: u64,
+    /// Times the device buffer ran empty or full.
+    #[serde(default)]
+    pub xruns: u64,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

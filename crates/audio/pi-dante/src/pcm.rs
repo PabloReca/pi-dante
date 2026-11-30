@@ -6,43 +6,65 @@ use std::ffi::{CStr, CString};
 pub struct Pcm {
     handle: *mut snd_pcm_t,
     channels: usize,
+    buffer: usize,
 }
 
 // The handle is only used by the thread that owns the Pcm.
 unsafe impl Send for Pcm {}
 
-fn check(code: i64, what: &str) -> Result<i64, String> {
+#[derive(Debug)]
+pub struct Error {
+    code: i32,
+    text: String,
+}
+
+impl Error {
+    /// The buffer ran empty or full. The device is fine.
+    pub fn is_xrun(&self) -> bool {
+        self.code == -libc::EPIPE
+    }
+}
+
+impl From<Error> for String {
+    fn from(e: Error) -> Self {
+        e.text
+    }
+}
+
+type Result<T> = std::result::Result<T, Error>;
+
+fn check(code: i64, what: &str) -> Result<i64> {
     if code < 0 {
         let msg = unsafe { CStr::from_ptr(snd_strerror(code as i32)) };
-        return Err(format!("{what}: {}", msg.to_string_lossy()));
+        return Err(Error { code: code as i32, text: format!("{what}: {}", msg.to_string_lossy()) });
     }
     Ok(code)
 }
 
 impl Pcm {
     /// Open interleaved S32_LE. `buffer` and `period` are in frames.
-    pub fn open(device: &str, capture: bool, channels: usize, rate: u32, period: usize, buffer: usize) -> Result<Self, String> {
-        let name = CString::new(device).map_err(|e| e.to_string())?;
+    pub fn open(device: &str, capture: bool, channels: usize, rate: u32, period: usize, buffer: usize) -> Result<Self> {
+        let name = CString::new(device).map_err(|e| Error { code: -libc::EINVAL, text: e.to_string() })?;
         let stream = if capture { SND_PCM_STREAM_CAPTURE } else { SND_PCM_STREAM_PLAYBACK };
         let mut handle = std::ptr::null_mut();
         unsafe {
             check(snd_pcm_open(&mut handle, name.as_ptr(), stream, SND_PCM_NONBLOCK as i32) as i64, "open")?;
-            let pcm = Pcm { handle, channels };
+            let mut pcm = Pcm { handle, channels, buffer };
             let mut hw = std::ptr::null_mut();
             check(snd_pcm_hw_params_malloc(&mut hw) as i64, "hw params")?;
             let r = pcm.set_hw(hw, rate, period, buffer);
             snd_pcm_hw_params_free(hw);
-            r?;
+            pcm.buffer = r?;
             let mut sw = std::ptr::null_mut();
             check(snd_pcm_sw_params_malloc(&mut sw) as i64, "sw params")?;
-            let r = pcm.set_sw(sw, period, buffer, capture);
+            let r = pcm.set_sw(sw, period, pcm.buffer, capture);
             snd_pcm_sw_params_free(sw);
             r?;
             Ok(pcm)
         }
     }
 
-    unsafe fn set_hw(&self, hw: *mut snd_pcm_hw_params_t, rate: u32, period: usize, buffer: usize) -> Result<(), String> {
+    unsafe fn set_hw(&self, hw: *mut snd_pcm_hw_params_t, rate: u32, period: usize, buffer: usize) -> Result<usize> {
         let h = self.handle;
         check(snd_pcm_hw_params_any(h, hw) as i64, "hw any")?;
         check(snd_pcm_hw_params_set_access(h, hw, SND_PCM_ACCESS_RW_INTERLEAVED) as i64, "access")?;
@@ -54,10 +76,10 @@ impl Pcm {
         let mut b = buffer as snd_pcm_uframes_t;
         check(snd_pcm_hw_params_set_buffer_size_near(h, hw, &mut b) as i64, "buffer")?;
         check(snd_pcm_hw_params(h, hw) as i64, "apply hw params")?;
-        Ok(())
+        Ok(b as usize)
     }
 
-    unsafe fn set_sw(&self, sw: *mut snd_pcm_sw_params_t, period: usize, buffer: usize, capture: bool) -> Result<(), String> {
+    unsafe fn set_sw(&self, sw: *mut snd_pcm_sw_params_t, period: usize, buffer: usize, capture: bool) -> Result<()> {
         let h = self.handle;
         check(snd_pcm_sw_params_current(h, sw) as i64, "sw current")?;
         check(snd_pcm_sw_params_set_avail_min(h, sw, period as snd_pcm_uframes_t) as i64, "avail min")?;
@@ -67,11 +89,17 @@ impl Pcm {
         Ok(())
     }
 
-    pub fn start(&self) -> Result<(), String> {
+    /// Size in frames, as granted by the device.
+    pub fn buffer(&self) -> usize {
+        self.buffer
+    }
+
+    pub fn start(&self) -> Result<()> {
         unsafe { check(snd_pcm_start(self.handle) as i64, "start").map(|_| ()) }
     }
 
-    pub fn recover(&self) -> Result<(), String> {
+    /// Stop and get ready to start again.
+    pub fn reset(&self) -> Result<()> {
         unsafe {
             snd_pcm_drop(self.handle);
             check(snd_pcm_prepare(self.handle) as i64, "prepare").map(|_| ())
@@ -79,20 +107,20 @@ impl Pcm {
     }
 
     /// True when a period is ready, false on timeout.
-    pub fn wait(&self, ms: i32) -> Result<bool, String> {
+    pub fn wait(&self, ms: i32) -> Result<bool> {
         unsafe { check(snd_pcm_wait(self.handle, ms) as i64, "wait").map(|r| r > 0) }
     }
 
-    pub fn available(&self) -> Result<usize, String> {
+    pub fn available(&self) -> Result<usize> {
         unsafe { check(snd_pcm_avail(self.handle) as i64, "avail").map(|n| n as usize) }
     }
 
-    pub fn read(&self, buf: &mut [i32]) -> Result<usize, String> {
+    pub fn read(&self, buf: &mut [i32]) -> Result<usize> {
         let frames = (buf.len() / self.channels) as snd_pcm_uframes_t;
         unsafe { check(snd_pcm_readi(self.handle, buf.as_mut_ptr().cast(), frames) as i64, "read").map(|n| n as usize) }
     }
 
-    pub fn write(&self, buf: &[i32]) -> Result<usize, String> {
+    pub fn write(&self, buf: &[i32]) -> Result<usize> {
         let frames = (buf.len() / self.channels) as snd_pcm_uframes_t;
         unsafe { check(snd_pcm_writei(self.handle, buf.as_ptr().cast(), frames) as i64, "write").map(|n| n as usize) }
     }

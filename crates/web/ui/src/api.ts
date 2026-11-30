@@ -16,6 +16,7 @@ export interface Stream {
   active: boolean
   drift_ppm: number
   resyncs: number
+  xruns: number
 }
 export interface Audio {
   name: string

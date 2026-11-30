@@ -154,12 +154,13 @@ test('USB streams', async ({ page }) => {
   await open(page, (s) => {
     s.audio.mode = 'usb'
     s.audio.usb = {
-      capture: { open: true, active: true, drift_ppm: -12.34, resyncs: 1 },
-      playback: { open: false, active: false, drift_ppm: 0, resyncs: 0 },
+      capture: { open: true, active: true, drift_ppm: -12.34, resyncs: 1, xruns: 7 },
+      playback: { open: false, active: false, drift_ppm: 0, resyncs: 0, xruns: 0 },
     }
   })
   await expect(page.getByText('-12.3 ppm')).toBeVisible()
   await expect(page.getByText('Not available')).toBeVisible()
+  await expect(page.locator('dt:has-text("Dropouts") + dd').first()).toHaveText('7')
 })
 
 for (const [width, name] of [[360, 'phone'], [1280, 'desktop']] as const) {
