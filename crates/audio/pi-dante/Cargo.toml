@@ -31,13 +31,13 @@ section = "sound"
 priority = "optional"
 depends = "$auto, systemd"
 extended-description = "Unofficial and experimental. Not affiliated with Audinate."
-maintainer-scripts = "../../../packaging/debian"
+maintainer-scripts = "../../../packaging/systemd"
 conf-files = ["/etc/pi-dante/audio.toml", "/etc/pi-dante/clock.toml"]
 assets = [
     ["target/release/pi-dante", "usr/bin/", "755"],
     ["../../../packaging/config/audio.toml", "etc/pi-dante/", "644"],
     ["../../../packaging/config/clock.toml", "etc/pi-dante/", "644"],
-    ["../../../packaging/config/sysusers.conf", "usr/lib/sysusers.d/pi-dante.conf", "644"],
+    ["../../../packaging/sysusers/pi-dante.conf", "usr/lib/sysusers.d/", "644"],
     ["../../../LICENSE", "usr/share/doc/pi-dante/", "644"],
     ["../../../CREDITS.md", "usr/share/doc/pi-dante/", "644"],
 ]
