@@ -168,7 +168,7 @@ mod tests {
     }
 
     fn config() -> Config {
-        Config { sample_rate: 48000, target: 240, resync_threshold: 960 }
+        Config { sample_rate: 48000, target: 480, resync_threshold: 960 }
     }
 
     fn now_at(t: f64) -> usize {
@@ -199,14 +199,15 @@ mod tests {
                 .map(|i| ((2.0 * PI * hz / FS * (k * PERIOD + i) as f64).sin() * 1e9) as i32)
                 .collect();
             b.process(&input, now_at(t), queued, &ring);
-            // Like the transmitter, read 480 frames (10 ms) after the media clock passes.
-            let read_to = now_at(t).wrapping_sub(480);
-            if signed_diff(read_to, checked) >= 480.0 {
-                let x: Vec<f64> = (0..480)
+            // Like the transmitter, read one 32-frame packet past the media clock. Anything
+            // not written by then is lost.
+            let read_to = now_at(t).wrapping_add(32);
+            while signed_diff(read_to, checked) >= 34.0 {
+                let x: Vec<f64> = (0..34)
                     .map(|i| ring.channel(0)[checked.wrapping_add(i) & 65535].load(Ordering::Relaxed) as f64 / 1e9)
                     .collect();
                 glitch = glitch.max(max_step_glitch(&x, hz * (1.0 + ppm * 1e-6)));
-                checked = checked.wrapping_add(478);
+                checked = checked.wrapping_add(32);
             }
         }
         (b.drift_ppm(), b.resyncs(), glitch)

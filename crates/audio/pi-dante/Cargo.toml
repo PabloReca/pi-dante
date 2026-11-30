@@ -1,0 +1,24 @@
+[package]
+name = "pi-dante"
+description = "USB and network audio daemon for the Raspberry Pi"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+clap.workspace = true
+env_logger = "0.11"
+inferno_aoip = { path = "../inferno-aoip" }
+libc.workspace = true
+log.workspace = true
+pi-dante-engine = { path = "../engine" }
+serde.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "sync", "time"] }
+toml.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+alsa-sys-all = { path = "../alsa-sys-all" }
+
+[dev-dependencies]
+usrvclock.workspace = true

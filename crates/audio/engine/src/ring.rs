@@ -46,6 +46,19 @@ impl MediaRing {
         }
     }
 
+    /// Highest absolute sample in a range, per channel.
+    pub fn peaks(&self, pos: usize, frames: usize) -> Vec<u32> {
+        self.channels
+            .iter()
+            .map(|ch| {
+                (0..frames.min(self.mask + 1))
+                    .map(|i| ch[pos.wrapping_add(i) & self.mask].load(Ordering::Relaxed).unsigned_abs())
+                    .max()
+                    .unwrap_or(0)
+            })
+            .collect()
+    }
+
     pub fn clear(&self, pos: usize, frames: usize) {
         for ch in &self.channels {
             for i in 0..frames.min(self.mask + 1) {
