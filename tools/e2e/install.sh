@@ -5,6 +5,8 @@ DEB=$(realpath "$1")
 docker build -q -t pi-dante-test - <<'D'
 FROM debian:trixie
 RUN apt-get update && apt-get install -y --no-install-recommends systemd systemd-sysv dbus iproute2 procps
+# The Docker image forbids starting services on install; real systems do not.
+RUN rm -f /usr/sbin/policy-rc.d
 CMD ["/sbin/init"]
 D
 docker rm -f pdt >/dev/null 2>&1 || true
