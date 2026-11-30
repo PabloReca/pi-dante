@@ -670,15 +670,19 @@ mod tests {
 
         std::thread::sleep(Duration::from_millis(200));
         
-        let diff = slow_overlay.now_ns().wrapping_sub(start);
-        assert!((diff - 100_000_000).abs() < epsilon_ns);
-
-        let overlay_ts = shifting_overlay.now_ns();
-        assert!((overlay_ts - 200_000_000).abs() < epsilon_ns);
-
-        let overlay_ts = shifting_fast_overlay.now_ns();
-        assert!((overlay_ts - 300_000_000).abs() < epsilon_ns);
-
+        // sleep() may overshoot by an arbitrary amount, so compare each overlay with
+        // readings of the underlying clock taken just before and after it.
+        let check = |overlay: &ClockOverlay, expected: &dyn Fn(i64) -> i64| {
+            let before = identity_overlay.now_underlying_ns() - start;
+            let actual = overlay.now_ns();
+            let after = identity_overlay.now_underlying_ns() - start;
+            assert!(before >= 200_000_000);
+            assert!(actual >= expected(before) - 1);
+            assert!(actual <= expected(after) + 1);
+        };
+        check(&slow_overlay, &|elapsed| start + elapsed / 2);
+        check(&shifting_overlay, &|elapsed| elapsed);
+        check(&shifting_fast_overlay, &|elapsed| 2 * elapsed - 100_000_000);
     }
 
     const NS_IN_MS: i64 = 1_000_000;
