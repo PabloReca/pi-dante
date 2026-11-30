@@ -38,6 +38,11 @@ jobs:
       - run: cargo build --workspace --locked
       - run: cargo test --workspace --locked --lib --bins
       - run: bash -n tools/e2e/*.sh
+      - name: TEMPORARY the reconnect test must fail without the fix
+        run: |
+          sed -i 's/Err(_) => socket_identity(&path) != server_identity,/Err(_) => false,/' crates/clock/usrvclock/src/lib.rs
+          git diff --stat
+          cargo test -p usrvclock --lib client_survives 2>&1 | tail -15
 
   network-loop:
     runs-on: ubuntu-24.04-arm
