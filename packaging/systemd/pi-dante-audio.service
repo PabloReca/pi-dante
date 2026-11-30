@@ -3,6 +3,8 @@ Description=pi-dante network audio
 Wants=network-online.target pi-dante-clock.service
 After=network-online.target pi-dante-clock.service
 Conflicts=inferno-dante.service inferno-usb-bridge.service
+# Keep trying: the network may come up late.
+StartLimitIntervalSec=0
 
 [Service]
 User=pi-dante
