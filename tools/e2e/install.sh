@@ -10,10 +10,11 @@ D
 docker rm -f pdt >/dev/null 2>&1 || true
 docker run -d --name pdt --privileged --cgroupns=host --tmpfs /run --tmpfs /run/lock -v /sys/fs/cgroup:/sys/fs/cgroup:rw -v "$DEB":/pi-dante.deb:ro pi-dante-test >/dev/null
 trap 'docker exec pdt journalctl -u "pi-dante-*" --no-pager -n 40 || true; docker rm -f pdt >/dev/null' EXIT
-run() { docker exec pdt bash -ec "$1"; }
+run() { docker exec -e DEBIAN_FRONTEND=noninteractive pdt bash -ec "$1"; }
 for _ in $(seq 30); do docker exec pdt systemctl is-system-running 2>/dev/null | grep -qE 'running|degraded' && break; sleep 1; done
 
-run 'apt-get update -q >/dev/null; apt-get install -y -q /pi-dante.deb >/dev/null'
+run "systemctl is-system-running || true; cat /usr/sbin/policy-rc.d 2>/dev/null || true"
+run 'apt-get update -q >/dev/null; apt-get install -y -q /pi-dante.deb'
 run 'pi-dante --version; systemd-analyze verify /usr/lib/systemd/system/pi-dante-*.service'
 run 'id pi-dante | grep -q audio'
 run 'systemctl is-enabled pi-dante-clock pi-dante-audio'
@@ -24,9 +25,9 @@ run 'test "$(systemctl show -p NRestarts --value pi-dante-clock)$(systemctl show
 run 'ps -o user= -p $(systemctl show -p MainPID --value pi-dante-audio) | grep -q pi-dante'
 
 echo "upgrade keeps local settings"
-run 'sed -i "s/mode = \"loopback\"/mode = \"tone\"/" /etc/pi-dante/audio.toml; apt-get install -y -q --reinstall /pi-dante.deb >/dev/null; grep -q "mode = \"tone\"" /etc/pi-dante/audio.toml'
+run 'sed -i "s/mode = \"loopback\"/mode = \"tone\"/" /etc/pi-dante/audio.toml; apt-get install -y -q --reinstall /pi-dante.deb; grep -q "mode = \"tone\"" /etc/pi-dante/audio.toml'
 run 'systemctl is-active pi-dante-audio'
 
 echo "remove"
-run 'apt-get purge -y -q pi-dante >/dev/null; ! test -e /usr/bin/pi-dante; ! systemctl is-active pi-dante-audio pi-dante-clock'
+run 'apt-get purge -y -q pi-dante; ! test -e /usr/bin/pi-dante; ! systemctl is-active pi-dante-audio pi-dante-clock'
 echo "install test passed"
