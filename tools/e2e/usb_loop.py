@@ -2,14 +2,17 @@
 """Computer -> USB device -> network -> loopback -> network -> USB device -> computer.
 
 snd-aloop stands in for the USB gadget: what one side plays, the other captures, and its clock
-can be shifted. Usage (root): usb_loop.py <target/release> [interface] [ppm] [seconds]
+can be shifted. Usage (root): usb_loop.py <target/release> [interface] [ppm] [seconds] [stall_ms]
+With stall_ms the daemon is frozen once; the audio must come back quickly.
 """
-import array, math, os, pathlib, subprocess, sys, tempfile, time
+import array, math, os, pathlib, signal, subprocess, sys, tempfile, time
 
 BIN = pathlib.Path(sys.argv[1]).resolve()
 IFACE = sys.argv[2] if len(sys.argv) > 2 else "eth0"
 PPM = int(sys.argv[3]) if len(sys.argv) > 3 else 0
 SECONDS = int(sys.argv[4]) if len(sys.argv) > 4 else 60
+STALL = int(sys.argv[5]) if len(sys.argv) > 5 else 0
+MAX_GAP = 0.5  # seconds of disturbed audio after a stall
 D = pathlib.Path(tempfile.mkdtemp())
 ENV = {**os.environ, "HOME": str(D), "RUST_LOG": "info"}
 procs = []
@@ -33,6 +36,10 @@ def check(x, name):
     worst = [abs(s[i + 1] + s[i - 1] - k * s[i]) / peak for i in range(1, len(s) - 1)]
     bad = [i for i, w in enumerate(worst) if w > 1e-3]
     print(f"{name}: peak {peak / 2**31:.4f}, {len(s) / RATE:.0f} s, worst step {max(worst):.1e}, {len(bad)} glitches {bad[:5]}", flush=True)
+    if STALL:
+        gap = (bad[-1] - bad[0]) / RATE if bad else 0
+        print(f"{name}: disturbed for {gap:.3f} s", flush=True)
+        return bool(bad) and gap < MAX_GAP and abs(peak / 2**31 - 0.1) < 0.05
     return not bad and abs(peak / 2**31 - 0.1) < 0.002
 
 
@@ -63,7 +70,13 @@ def main():
         subprocess.run(["amixer", "-q", "-c", "Loop", "cset", f"iface=PCM,name='PCM Rate Shift 100000',device={dev}", str(100000 + PPM // 10)])
     # The computer appears only now; the network side has been running all along.
     start("aplay", "aplay", "-q", "-D", "hw:Loop,1,0", *raw, D / "tone.raw")
-    start("arecord", "arecord", "-q", "-D", "hw:Loop,1,0", *raw, "-d", SECONDS + 25, D / "out.raw").wait(SECONDS + 60)
+    rec = start("arecord", "arecord", "-q", "-D", "hw:Loop,1,0", *raw, "-d", SECONDS + 25, D / "out.raw")
+    if STALL:
+        time.sleep(25 + SECONDS / 2)
+        a.send_signal(signal.SIGSTOP)
+        time.sleep(STALL / 1000)
+        a.send_signal(signal.SIGCONT)
+    rec.wait(SECONDS + 60)
     assert a.poll() is None, "the daemon died"
     x = array.array("i")
     x.frombytes((D / "out.raw").read_bytes()[: -8] if (D / "out.raw").stat().st_size % 8 else (D / "out.raw").read_bytes())
