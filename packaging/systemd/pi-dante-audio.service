@@ -1,0 +1,22 @@
+[Unit]
+Description=pi-dante network audio
+Wants=network-online.target pi-dante-clock.service
+After=network-online.target pi-dante-clock.service
+Conflicts=inferno-dante.service inferno-usb-bridge.service
+
+[Service]
+User=pi-dante
+StateDirectory=pi-dante
+Environment=HOME=/var/lib/pi-dante
+ExecStart=/usr/bin/pi-dante audio
+Restart=always
+RestartSec=2
+LimitRTPRIO=95
+LimitMEMLOCK=infinity
+Nice=-15
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

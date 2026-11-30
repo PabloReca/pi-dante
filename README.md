@@ -8,24 +8,32 @@ Turn a Raspberry Pi 5 into a USB audio interface for audio-over-IP networks, com
 
 | Feature | State |
 |---|---|
-| 2x2 network audio at 48 kHz | Works, tested with a DA22TR |
-| PTPv1 clock (follower) | Works |
-| USB Audio Class 2 bridge | Written, not tested yet |
-| Own audio daemon (replacing `alsaloop`) | Planned |
+| Network audio engine, 2x2 at 48 kHz | Tested between two instances with a simulated clock |
+| Audio with real Dante hardware and PTP | Not tested with this engine yet |
+| PTPv1 clock (follower) | Same daemon as before, now built into `pi-dante` |
+| USB Audio Class 2 bridge | Written, not tested yet, not part of the package |
 | HTTP API and web UI | Planned |
-| Installable package / SD image | Planned |
 
 ## Requirements
 
 - Raspberry Pi 5, Raspberry Pi OS Lite (64-bit, Debian 13)
 - A PTPv1 clock leader on the network, such as a hardware Dante device
-- For USB: the USB-C port in peripheral mode, set with `dtoverlay=dwc2,dr_mode=peripheral`
+
+## Install
+
+Download `pi-dante_arm64.deb` from the [releases](https://github.com/PabloReca/pi-dante/releases), then:
+
+```sh
+sudo apt install ./pi-dante_arm64.deb
+```
+
+This starts two services: `pi-dante-clock` and `pi-dante-audio`. Settings are in `/etc/pi-dante`.
 
 ## Build
 
 ```sh
 sudo apt install build-essential pkg-config libasound2-dev
-cargo build --release --locked
+cargo build --release --locked -p pi-dante
 ```
 
 ## Documentation

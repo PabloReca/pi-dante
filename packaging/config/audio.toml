@@ -1,0 +1,10 @@
+# pi-dante audio settings. Restart with: systemctl restart pi-dante-audio
+
+name = "pi-dante"
+interface = "eth0"
+
+# "loopback": send received audio back (test). "tone": test tone. "usb": USB audio.
+mode = "loopback"
+
+channels = 2
+latency_ms = 10.0

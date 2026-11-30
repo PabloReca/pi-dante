@@ -46,6 +46,12 @@ enum Command {
         #[arg(long)]
         record: Option<PathBuf>,
     },
+    /// Run the network clock daemon.
+    #[cfg(target_os = "linux")]
+    Clock {
+        #[arg(long, default_value = "/etc/pi-dante/clock.toml")]
+        config: PathBuf,
+    },
 }
 
 fn buffers(ring: &MediaRing, valid: &Arc<RwLock<bool>>) -> Vec<ExternalBufferParameters<Sample>> {
@@ -73,13 +79,21 @@ fn spawn(name: &str, realtime: bool, f: impl FnOnce() + Send + 'static) {
 
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() {
-    env_logger::init_from_env(env_logger::Env::default().default_filter_or("info"));
-    let Command::Audio { config, record } = Args::parse().command;
-    match Config::load(&config) {
-        Ok(c) => run(c, record).await,
-        Err(e) => {
-            eprintln!("{e}");
-            std::process::exit(2);
+    match Args::parse().command {
+        Command::Audio { config, record } => {
+            env_logger::init_from_env(env_logger::Env::default().default_filter_or("info"));
+            match Config::load(&config) {
+                Ok(c) => run(c, record).await,
+                Err(e) => {
+                    eprintln!("{e}");
+                    std::process::exit(2);
+                }
+            }
+        }
+        #[cfg(target_os = "linux")]
+        Command::Clock { config } => {
+            let config = statime_linux::initialize_logging_parse_config(&config);
+            statime_linux::daemon::run(config).await;
         }
     }
 }

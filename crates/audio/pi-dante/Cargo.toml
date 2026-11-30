@@ -4,6 +4,7 @@ description = "USB and network audio daemon for the Raspberry Pi"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
+authors = ["PabloReca"]
 publish = false
 
 [dependencies]
@@ -18,7 +19,29 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "
 toml.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+statime-linux = { path = "../../clock/statime-linux" }
 alsa-sys-all = { path = "../alsa-sys-all" }
 
 [dev-dependencies]
 usrvclock.workspace = true
+
+[package.metadata.deb]
+maintainer = "PabloReca <114147524+PabloReca@users.noreply.github.com>"
+section = "sound"
+priority = "optional"
+depends = "$auto, systemd"
+extended-description = "Unofficial and experimental. Not affiliated with Audinate."
+maintainer-scripts = "../../../packaging/debian"
+conf-files = ["/etc/pi-dante/audio.toml", "/etc/pi-dante/clock.toml"]
+assets = [
+    ["target/release/pi-dante", "usr/bin/", "755"],
+    ["../../../packaging/config/audio.toml", "etc/pi-dante/", "644"],
+    ["../../../packaging/config/clock.toml", "etc/pi-dante/", "644"],
+    ["../../../packaging/config/sysusers.conf", "usr/lib/sysusers.d/pi-dante.conf", "644"],
+    ["../../../LICENSE", "usr/share/doc/pi-dante/", "644"],
+    ["../../../CREDITS.md", "usr/share/doc/pi-dante/", "644"],
+]
+systemd-units = [
+    { unit-name = "pi-dante-clock", unit-scripts = "../../../packaging/systemd", enable = true, start = true },
+    { unit-name = "pi-dante-audio", unit-scripts = "../../../packaging/systemd", enable = true, start = true },
+]

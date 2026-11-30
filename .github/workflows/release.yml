@@ -1,0 +1,28 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: ci
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb
+      - name: The tag must match the package version
+        run: test "v$(dpkg-deb -f pi-dante_arm64.deb Version | sed 's/-[0-9]*$//')" = "$GITHUB_REF_NAME"
+      - run: gh release create "$GITHUB_REF_NAME" pi-dante_arm64.deb pi-dante_arm64.deb.sha256 --prerelease --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -2,6 +2,7 @@ extern crate core;
 
 pub mod clock;
 pub mod config;
+pub mod daemon;
 pub mod metrics;
 pub mod observer;
 pub mod socket;

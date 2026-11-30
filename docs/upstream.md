@@ -18,4 +18,5 @@ Imported on 2026-11-30 as plain source, with no submodules or subtrees. This pro
 - `statime-linux` uses the bundled `usrvclock` 0.2.0 instead of 0.1.1 from git. Both speak protocol version 1.0.
 - Unused files removed: STM32 port, fuzzing, validation captures, upstream packaging, CI and docs.
 - `usrvclock`: the `now_computations` test no longer depends on how precisely `sleep` wakes up.
-- No other Rust source changes.
+- `statime-linux`: `main.rs` split into `daemon.rs`, so the daemon can run inside `pi-dante`.
+- No other changes to upstream Rust sources.

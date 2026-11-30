@@ -2,18 +2,58 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, audio-engine]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
 
 jobs:
-  build:
+  test:
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v5
       - run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev
       - run: cargo build --workspace --locked
       - run: cargo test --workspace --locked --lib --bins
-      - run: bash -n deploy/scripts/*.sh
+      - run: bash -n packaging/*.sh tools/e2e/*.sh
+
+  network-loop:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v5
+      - run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev
+      - run: cargo build --release --locked -p pi-dante --bins --examples
+      - name: Two devices over the network
+        run: |
+          IF=$(ip -o -4 route show default | awk '{print $5; exit}')
+          sudo INTERFACE=$IF tools/e2e/network_loop.sh 60
+          python3 tools/e2e/check_tone.py
+
+  package:
+    runs-on: ubuntu-24.04-arm
+    container: debian:trixie
+    steps:
+      - run: apt-get update && apt-get install -y build-essential pkg-config libasound2-dev curl ca-certificates git dpkg-dev
+      - run: curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal && echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v5
+      - run: cargo install cargo-deb --locked
+      - run: cargo deb --locked -p pi-dante -o pi-dante_arm64.deb
+      - run: sha256sum pi-dante_arm64.deb > pi-dante_arm64.deb.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb
+          path: pi-dante_arm64.deb*
+
+  install:
+    needs: package
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb
+      - run: sha256sum -c pi-dante_arm64.deb.sha256
+      - name: Install, upgrade and remove on a clean Debian 13 with systemd
+        run: tools/e2e/install.sh pi-dante_arm64.deb

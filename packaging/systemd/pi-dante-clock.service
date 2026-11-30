@@ -1,0 +1,14 @@
+[Unit]
+Description=pi-dante network clock (PTP follower)
+Wants=network-online.target
+After=network-online.target
+Conflicts=statime-inferno.service
+
+[Service]
+ExecStart=/usr/bin/pi-dante clock
+Restart=always
+RestartSec=2
+Nice=-10
+
+[Install]
+WantedBy=multi-user.target

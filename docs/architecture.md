@@ -1,23 +1,28 @@
 # Architecture
 
 ```
-PTP leader --PTPv1--> statime --/tmp/ptp-usrvclock--> inferno <--> audio network
-                                                        |
-                                                   ALSA plugin
-                                                        |
-                                          alsaloop <--> USB gadget (UAC2) <--> computer
+PTP leader --PTPv1--> pi-dante clock --/tmp/ptp-usrvclock--> pi-dante audio <--> audio network
+                                                                  |
+                                                          local audio device (USB)
 ```
 
-- **statime** follows the network clock and exports it over a Unix socket.
-- **inferno** sends and receives network audio against that clock.
-- **alsa-plugin** exposes Inferno as an ALSA device.
-- **alsaloop** bridges that device to the USB gadget and resamples between the two clocks. It will be replaced by our own daemon.
+One binary with a subcommand for each service, so one can fail without stopping the other:
+
+- **`pi-dante clock`** follows the network clock (Statime) and exports it over a Unix socket.
+- **`pi-dante audio`** runs Inferno in-process. Network audio stays up while the local device comes and goes.
+
+The local device and the network have different clocks. `crates/audio/engine` measures the drift and resamples to follow it. It does no I/O, so it is tested by simulation.
+
+Inferno reads transmit audio exactly at the media clock and ignores its own transmit latency, so audio is written 10 ms ahead of it.
 
 ## Layout
 
 | Path | Contents |
 |---|---|
-| `crates/audio` | Network audio: Inferno, its ALSA plugin and dependencies |
-| `crates/clock` | PTP clock: Statime and dependencies |
-| `deploy` | systemd units, configuration and scripts for the Pi |
+| `crates/audio/pi-dante` | The program |
+| `crates/audio/engine` | Bridge between the local and network clocks |
+| `crates/audio` (others) | Inferno and dependencies |
+| `crates/clock` | Statime and dependencies |
+| `packaging` | Debian package, services and settings |
+| `tools/e2e` | End-to-end tests, also run by CI |
 | `tools/netdebug` | Network diagnostics; some need `PI_IP=<address of the Pi>` |

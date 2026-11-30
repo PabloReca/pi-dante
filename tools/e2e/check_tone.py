@@ -1,4 +1,4 @@
-import array,math
+import array,math,sys
 a=array.array('i'); a.frombytes(open('/tmp/pdt/rx.raw','rb').read())
 ok=True
 for name,L in (('L',a[0::2]),('R',a[1::2])):
@@ -9,3 +9,4 @@ for name,L in (('L',a[0::2]),('R',a[1::2])):
     print(name,'frames',n,'tone starts',first,'peak',round(pk/2**31,5),'checked',len(s),'glitches',len(bad),bad[:8])
     ok&=abs(pk/2**31-0.1)<0.001 and not bad
 print('RESULT','OK' if ok else 'FAIL')
+sys.exit(0 if ok else 1)
