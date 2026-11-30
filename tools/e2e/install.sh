@@ -56,7 +56,7 @@ run 'mkdir -p /boot/firmware; printf "arm_64bit=1\n" > /boot/firmware/config.txt
 run 'pi-dante usb disable; test "$(cat /boot/firmware/config.txt)" = "arm_64bit=1"; ! systemctl is-enabled pi-dante-usb'
 
 echo "lab clock"
-run 'systemctl stop pi-dante-clock; (setsid pi-dante lab-clock >/dev/null 2>&1 &); sleep 4; curl -fsS localhost/api/state | grep -q "\"clock_ready\":true"; pkill -f "[l]ab-clock"; systemctl start pi-dante-clock'
+run 'systemctl stop pi-dante-clock; systemd-run -q -u lab pi-dante lab-clock; sleep 4; curl -fsS localhost/api/state | grep -q "\"clock_ready\":true"; systemctl stop lab; systemctl start pi-dante-clock'
 
 echo "upgrade keeps local settings"
 run 'sed -i "s/latency_ms = 10.0/latency_ms = 12.0/" /etc/pi-dante/audio.toml; apt-get install -y -q --reinstall /pi-dante.deb; grep -q "latency_ms = 12.0" /etc/pi-dante/audio.toml; test -s /etc/pi-dante/web-password'

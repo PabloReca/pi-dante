@@ -8,11 +8,11 @@ Turn a Raspberry Pi 5 into a USB audio interface for audio-over-IP networks, com
 
 | Feature | State |
 |---|---|
-| Network audio engine, 2x2 at 48 kHz | Tested between two instances with a simulated clock |
-| Audio with real Dante hardware and PTP | Not tested with this engine yet |
-| PTPv1 clock (follower) | Same daemon as before, now built into `pi-dante` |
-| USB Audio Class 2 bridge | Written, not tested yet, not part of the package |
-| HTTP API and web UI | Planned |
+| Network audio, 2x2 at 48 kHz | Tested between two instances with a simulated clock |
+| USB audio, following the computer's clock | Tested with a virtual sound card, also 100 ppm off |
+| Web UI and API | Tested in a browser and end to end |
+| PTPv1 clock (follower) | Starts and waits for a leader; not tested with one yet in this version |
+| Real Dante hardware, real USB port, long runs | **Not tested yet** |
 
 ## Requirements
 
@@ -27,12 +27,36 @@ Download `pi-dante_arm64.deb` from the [releases](https://github.com/PabloReca/p
 sudo apt install ./pi-dante_arm64.deb
 ```
 
-This starts two services: `pi-dante-clock` and `pi-dante-audio`. Settings are in `/etc/pi-dante`.
+This starts `pi-dante-clock`, `pi-dante-audio` and `pi-dante-web`. Settings are in `/etc/pi-dante`.
+
+Open `http://<address of the Pi>/`. It is read only until you set a password:
+
+```sh
+sudo pi-dante set-password
+```
+
+The web interface uses plain HTTP. Use it only on a network you trust.
+
+### USB
+
+```sh
+sudo pi-dante usb enable    # edits config.txt and keeps a backup
+sudo reboot
+```
+
+Then choose the USB mode in the web interface and connect the USB-C port to the computer. `sudo pi-dante usb disable` undoes it.
+
+**Power:** with PoE, a USB cable can join two 5 V supplies. Check the HAT documentation or use a cable that does not carry 5 V before connecting a computer.
+
+### Without other devices
+
+`sudo systemctl stop pi-dante-clock && sudo pi-dante lab-clock` replaces the network clock, for tests only.
 
 ## Build
 
 ```sh
 sudo apt install build-essential pkg-config libasound2-dev
+(cd crates/web/ui && npm ci && npm run build)
 cargo build --release --locked -p pi-dante
 ```
 
