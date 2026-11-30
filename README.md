@@ -10,6 +10,7 @@ Turn a Raspberry Pi 5 into a USB audio interface for audio-over-IP networks, com
 |---|---|
 | Network audio, 2x2 at 48 kHz | Tested between two instances with a simulated clock |
 | USB audio, following the computer's clock | Tested with a virtual sound card, also 100 ppm off |
+| PTPv1 clock (leader, for tests) | Tested against our own follower |
 | Web UI and API | Tested in a browser and end to end |
 | PTPv1 clock (follower) | Starts and waits for a leader; not tested with one yet in this version |
 | Real Dante hardware, real USB port, long runs | **Not tested yet** |
@@ -48,9 +49,15 @@ Then choose the USB mode in the web interface and connect the USB-C port to the 
 
 **Power:** with PoE, a USB cable can join two 5 V supplies. Check the HAT documentation or use a cable that does not carry 5 V before connecting a computer.
 
-### Without other devices
+### Without a clock leader
 
-`sudo systemctl stop pi-dante-clock && sudo pi-dante lab-clock` replaces the network clock, for tests only.
+Software such as Dante Virtual Soundcard needs a leader. For tests, the Pi can be one:
+
+```sh
+sudo systemctl start pi-dante-leader
+```
+
+It stops when it hears another leader, and it does not start at boot. Do not use it on a network with real equipment.
 
 ## Build
 
