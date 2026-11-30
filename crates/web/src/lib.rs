@@ -1,0 +1,301 @@
+//! HTTP API and web UI. Reading is open; changing anything needs the password.
+
+pub mod auth;
+pub mod system;
+
+use auth::{Auth, Login, COOKIE};
+use axum::{
+    body::Body,
+    extract::{DefaultBodyLimit, Request as HttpRequest, State},
+    http::{header, HeaderMap, HeaderValue, StatusCode, Uri},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use include_dir::{include_dir, Dir};
+use pi_dante_control::{call, read_clock, Request};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{path::PathBuf, sync::Arc, time::{Duration, Instant}};
+use tokio::sync::Mutex;
+
+static UI: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/ui/dist");
+const SYSTEM_INTERVAL: Duration = Duration::from_millis(1500);
+
+pub struct Options {
+    pub audio_socket: PathBuf,
+    pub clock_socket: PathBuf,
+    pub password_file: PathBuf,
+    pub root: PathBuf,
+}
+
+struct App {
+    options: Options,
+    auth: Auth,
+    reader: Mutex<(system::Reader, Option<(Instant, system::System)>)>,
+}
+
+type Shared = State<Arc<App>>;
+
+pub fn router(options: Options) -> Router {
+    let app = Arc::new(App {
+        auth: Auth::new(&options.password_file),
+        reader: Mutex::new((system::Reader::new(&options.root), None)),
+        options,
+    });
+    Router::new()
+        .route("/api/state", get(state))
+        .route("/api/control", post(control).route_layer(middleware::from_fn_with_state(app.clone(), require_login)))
+        .route("/api/login", post(login))
+        .route("/api/logout", post(logout))
+        .fallback(get(ui))
+        .layer(DefaultBodyLimit::max(16 * 1024))
+        .layer(middleware::map_response(security_headers))
+        .with_state(app)
+}
+
+async fn security_headers(mut r: Response) -> Response {
+    let h = r.headers_mut();
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'"),
+    );
+    r
+}
+
+fn error(code: StatusCode, message: impl ToString) -> Response {
+    (code, Json(json!({ "error": message.to_string() }))).into_response()
+}
+
+fn token(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .find_map(|c| c.trim().strip_prefix(COOKIE)?.strip_prefix('='))
+}
+
+async fn require_login(State(app): Shared, request: HttpRequest, next: Next) -> Response {
+    match token(request.headers()) {
+        Some(t) if app.auth.valid(t) => next.run(request).await,
+        _ => error(StatusCode::UNAUTHORIZED, "login required"),
+    }
+}
+
+async fn state(State(app): Shared, headers: HeaderMap) -> Json<Value> {
+    let system = {
+        let mut guard = app.reader.lock().await;
+        match &guard.1 {
+            Some((t, s)) if t.elapsed() < SYSTEM_INTERVAL => s.clone(),
+            _ => {
+                let s = guard.0.read().await;
+                guard.1 = Some((Instant::now(), s.clone()));
+                s
+            }
+        }
+    };
+    let (audio, clock) = tokio::join!(
+        call(&app.options.audio_socket, &Request::Status {}),
+        read_clock(&app.options.clock_socket)
+    );
+    let logged_in = token(&headers).is_some_and(|t| app.auth.valid(t));
+    Json(json!({
+        "system": system,
+        "audio": audio.ok().and_then(|r| r.status),
+        "clock": clock.ok().map(|c| clock_summary(&c)),
+        "auth": { "password_set": app.auth.password_set(), "logged_in": logged_in },
+        "version": env!("CARGO_PKG_VERSION"),
+    }))
+}
+
+/// Keep only what the UI shows.
+fn clock_summary(c: &Value) -> Value {
+    let i = &c["instance"];
+    let port = &i["port_ds"][0];
+    json!({
+        "port_state": port["port_state"],
+        "identity": i["default_ds"]["clock_identity"],
+        "leader": i["parent_ds"]["grandmaster_identity"],
+        "offset": i["current_ds"]["offset_from_master"],
+        "delay": i["current_ds"]["mean_delay"],
+    })
+}
+
+async fn control(State(app): Shared, Json(request): Json<Request>) -> Response {
+    match call(&app.options.audio_socket, &request).await {
+        Ok(r) => match r.error {
+            Some(e) => error(StatusCode::BAD_REQUEST, e),
+            None => Json(json!({})).into_response(),
+        },
+        Err(e) => error(StatusCode::SERVICE_UNAVAILABLE, format!("audio service: {e}")),
+    }
+}
+
+#[derive(Deserialize)]
+struct Credentials {
+    password: String,
+}
+
+fn cookie(value: &str, max_age: u32) -> [(header::HeaderName, String); 1] {
+    [(header::SET_COOKIE, format!("{COOKIE}={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}"))]
+}
+
+async fn login(State(app): Shared, Json(c): Json<Credentials>) -> Response {
+    let worker = app.clone();
+    match tokio::task::spawn_blocking(move || worker.auth.login(&c.password)).await {
+        Ok(Login::Ok(t)) => (cookie(&t, 12 * 3600), Json(json!({}))).into_response(),
+        Ok(Login::Wrong) => error(StatusCode::UNAUTHORIZED, "wrong password"),
+        Ok(Login::Disabled) => error(StatusCode::FORBIDDEN, "no password set on the device"),
+        Ok(Login::Locked) => error(StatusCode::TOO_MANY_REQUESTS, "too many attempts"),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+async fn logout(State(app): Shared, headers: HeaderMap) -> Response {
+    if let Some(t) = token(&headers) {
+        app.auth.logout(t);
+    }
+    (cookie("", 0), Json(json!({}))).into_response()
+}
+
+async fn ui(uri: Uri) -> Response {
+    let path = uri.path().trim_start_matches('/');
+    let path = if path.is_empty() { "index.html" } else { path };
+    let Some(file) = UI.get_file(path) else { return error(StatusCode::NOT_FOUND, "not found") };
+    let kind = match path.rsplit('.').next() {
+        Some("html") => "text/html; charset=utf-8",
+        Some("js") => "text/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("svg") => "image/svg+xml",
+        _ => "application/octet-stream",
+    };
+    let cache = if path.starts_with("assets/") { "public, max-age=31536000, immutable" } else { "no-cache" };
+    ([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, cache)], Body::from(file.contents())).into_response()
+}
+
+pub async fn serve(listen: &str, options: Options) -> std::io::Result<()> {
+    let listener = tokio::net::TcpListener::bind(listen).await?;
+    log::info!("listening on {listen}");
+    axum::serve(listener, router(options)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pi_dante_control as control;
+    use tower::ServiceExt;
+
+    struct Env {
+        app: Router,
+        audio: PathBuf,
+    }
+
+    fn env(name: &str, password: Option<&str>) -> Env {
+        let d = std::env::temp_dir().join(format!("pdw-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("password");
+        if let Some(p) = password {
+            std::fs::write(&f, auth::hash(p).unwrap()).unwrap();
+        }
+        let audio = d.join("a.sock");
+        let options = Options { audio_socket: audio.clone(), clock_socket: d.join("c.sock"), password_file: f, root: d.join("root") };
+        Env { app: router(options), audio }
+    }
+
+    async fn send(app: &Router, method: &str, path: &str, cookie: &str, body: &str) -> (StatusCode, HeaderMap, String) {
+        let r = axum::http::Request::builder()
+            .method(method)
+            .uri(path)
+            .header("content-type", "application/json")
+            .header("cookie", cookie)
+            .body(Body::from(body.to_owned()))
+            .unwrap();
+        let r = app.clone().oneshot(r).await.unwrap();
+        let (p, b) = r.into_parts();
+        let b = axum::body::to_bytes(b, 1 << 20).await.unwrap();
+        (p.status, p.headers, String::from_utf8_lossy(&b).into_owned())
+    }
+
+    async fn log_in(app: &Router) -> String {
+        let (s, h, _) = send(app, "POST", "/api/login", "", r#"{"password":"correct horse"}"#).await;
+        assert_eq!(s, 200);
+        let c = h["set-cookie"].to_str().unwrap();
+        assert!(c.contains("HttpOnly") && c.contains("SameSite=Strict"));
+        c.split(';').next().unwrap().to_owned()
+    }
+
+    #[tokio::test]
+    async fn state_works_without_the_other_services() {
+        let e = env("state", None);
+        let (s, h, b) = send(&e.app, "GET", "/api/state", "", "").await;
+        let v: Value = serde_json::from_str(&b).unwrap();
+        assert_eq!(s, 200);
+        assert!(v["audio"].is_null() && v["clock"].is_null());
+        assert_eq!(v["auth"], json!({"password_set": false, "logged_in": false}));
+        assert_eq!(h["x-frame-options"], "DENY");
+    }
+
+    #[tokio::test]
+    async fn control_needs_login() {
+        let e = env("deny", Some("correct horse"));
+        for cookie in ["", "pi_dante_session=", "pi_dante_session=0000", "other=1"] {
+            let (s, ..) = send(&e.app, "POST", "/api/control", cookie, r#"{"cmd":"restart"}"#).await;
+            assert_eq!(s, 401, "{cookie}");
+        }
+        let (s, ..) = send(&e.app, "POST", "/api/login", "", r#"{"password":"nope nope"}"#).await;
+        assert_eq!(s, 401);
+    }
+
+    #[tokio::test]
+    async fn without_a_password_nothing_can_change() {
+        let e = env("nopw", None);
+        let (s, ..) = send(&e.app, "POST", "/api/login", "", r#"{"password":""}"#).await;
+        assert_eq!(s, 403);
+        let (s, ..) = send(&e.app, "POST", "/api/control", "", r#"{"cmd":"restart"}"#).await;
+        assert_eq!(s, 401);
+    }
+
+    #[tokio::test]
+    async fn control_reaches_the_audio_service() {
+        let e = env("ctl", Some("correct horse"));
+        let seen = Arc::new(std::sync::Mutex::new(vec![]));
+        let (s2, path) = (seen.clone(), e.audio.clone());
+        tokio::spawn(async move {
+            control::serve(&path, move |r| {
+                s2.lock().unwrap().push(r.clone());
+                async move {
+                    let error = matches!(r, Request::Subscribe { rx: 9, .. }).then(|| "no such channel".to_owned());
+                    control::Response { error, status: None }
+                }
+            })
+            .await
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let c = log_in(&e.app).await;
+        let (s, ..) = send(&e.app, "POST", "/api/control", &c, r#"{"cmd":"subscribe","rx":1,"channel":"01","device":"d"}"#).await;
+        assert_eq!(s, 200);
+        let (s, _, b) = send(&e.app, "POST", "/api/control", &c, r#"{"cmd":"subscribe","rx":9,"channel":"01","device":"d"}"#).await;
+        assert!(s == 400 && b.contains("no such channel"));
+        let (s, ..) = send(&e.app, "POST", "/api/control", &c, r#"{"cmd":"format_disk"}"#).await;
+        assert_eq!(s, 422);
+        assert_eq!(seen.lock().unwrap().len(), 2);
+        send(&e.app, "POST", "/api/logout", &c, "").await;
+        let (s, ..) = send(&e.app, "POST", "/api/control", &c, r#"{"cmd":"restart"}"#).await;
+        assert_eq!(s, 401);
+    }
+
+    #[tokio::test]
+    async fn serves_the_ui_and_nothing_else() {
+        let e = env("ui", None);
+        let (s, h, _) = send(&e.app, "GET", "/", "", "").await;
+        assert!(s == 200 && h["content-type"].to_str().unwrap().starts_with("text/html"));
+        for p in ["/../Cargo.toml", "/%2e%2e/Cargo.toml", "/etc/passwd", "/nope"] {
+            assert_eq!(send(&e.app, "GET", p, "", "").await.0, 404, "{p}");
+        }
+    }
+}

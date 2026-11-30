@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/audio/*", "crates/clock/*"]
+members = ["crates/audio/*", "crates/clock/*", "crates/control", "crates/web"]
 
 # Shared by the Statime crates.
 [workspace.package]

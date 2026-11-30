@@ -1,0 +1,23 @@
+[package]
+name = "pi-dante-web"
+description = "HTTP API and web UI for pi-dante"
+version = "0.2.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+argon2 = { version = "0.5", features = ["std"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+include_dir = "0.7"
+libc.workspace = true
+log = { workspace = true, features = ["std"] }
+pi-dante-control = { path = "../control" }
+rand = { workspace = true, features = ["std", "std_rng"] }
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["net", "rt", "time", "process", "sync"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tower = { version = "0.5", features = ["util"] }
