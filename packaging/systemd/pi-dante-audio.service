@@ -17,7 +17,8 @@ LimitRTPRIO=95
 LimitMEMLOCK=infinity
 Nice=-15
 NoNewPrivileges=true
-ProtectSystem=strict
+# Not "strict": the clock socket lives in /tmp.
+ProtectSystem=full
 ProtectHome=true
 
 [Install]
