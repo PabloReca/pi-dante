@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Computer -> USB device -> network -> loopback -> network -> USB device -> computer.
+
+snd-aloop stands in for the USB gadget: what one side plays, the other captures, and its clock
+can be shifted. Usage (root): usb_loop.py <target/release> [interface] [ppm] [seconds]
+"""
+import array, math, os, pathlib, subprocess, sys, tempfile, time
+
+BIN = pathlib.Path(sys.argv[1]).resolve()
+IFACE = sys.argv[2] if len(sys.argv) > 2 else "eth0"
+PPM = int(sys.argv[3]) if len(sys.argv) > 3 else 0
+SECONDS = int(sys.argv[4]) if len(sys.argv) > 4 else 60
+D = pathlib.Path(tempfile.mkdtemp())
+ENV = {**os.environ, "HOME": str(D), "RUST_LOG": "info"}
+procs = []
+HZ, RATE = 997.0, 48000
+
+
+def start(name, *args):
+    p = subprocess.Popen([str(a) for a in args], env=ENV, cwd=D, stdout=open(D / f"{name}.log", "a"), stderr=subprocess.STDOUT)
+    procs.append(p)
+    return p
+
+
+def check(x, name):
+    """The tone must be there, at its level, without jumps."""
+    first = next((i for i, v in enumerate(x) if abs(v) > 1e6), None)
+    assert first is not None, f"{name}: no tone, peak {max(map(abs, x), default=0)}"
+    # Skip the acquisition of the clock difference.
+    s = x[first + RATE * 20 : len(x) - RATE]
+    peak = max(map(abs, s))
+    k = 2 * math.cos(2 * math.pi * HZ / RATE)
+    worst = [abs(s[i + 1] + s[i - 1] - k * s[i]) / peak for i in range(1, len(s) - 1)]
+    bad = [i for i, w in enumerate(worst) if w > 1e-3]
+    print(f"{name}: peak {peak / 2**31:.4f}, {len(s) / RATE:.0f} s, worst step {max(worst):.1e}, {len(bad)} glitches {bad[:5]}", flush=True)
+    return not bad and abs(peak / 2**31 - 0.1) < 0.002
+
+
+def main():
+    subprocess.run(["modprobe", "snd-aloop", "index=7", "id=Loop", "pcm_substreams=1"], check=True)
+    for n, mode, pid, port, other in (("a", "usb", 101, 14400, "b"), ("b", "loopback", 102, 14500, "a")):
+        subs = ", ".join(f'{{ rx = {i}, channel = "0{i}", device = "pdtest-{other}" }}' for i in (1, 2))
+        (D / f"{n}.toml").write_text(
+            f'name = "pdtest-{n}"\ninterface = "{IFACE}"\nmode = "{mode}"\nclock_path = "{D}/clock"\n'
+            f'control_socket = "{D}/{n}.sock"\nstate_dir = "{D}"\ndevice = "hw:Loop,0,0"\n'
+            f'inferno = {{ PROCESS_ID = "{pid}", ALT_PORT = "{port}" }}\nsubscriptions = [{subs}]\n')
+    frames = RATE * (SECONDS + 30)
+    tone = array.array("i")
+    for i in range(frames):
+        v = int(math.sin(2 * math.pi * HZ / RATE * i) * 0.1 * (2**31 - 1))
+        tone.append(v)
+        tone.append(v)
+    (D / "tone.raw").write_bytes(tone.tobytes())
+    raw = ["-t", "raw", "-f", "S32_LE", "-c", "2", "-r", str(RATE), "--period-size", "480", "--buffer-size", "4800"]
+    start("clock", BIN / "examples/fake_clock", D / "clock")
+    time.sleep(1)
+    start("b", BIN / "pi-dante", "audio", "--config", D / "b.toml")
+    a = start("a", BIN / "pi-dante", "audio", "--config", D / "a.toml")
+    time.sleep(8)
+    print(subprocess.run(["amixer", "-c", "Loop", "controls"], capture_output=True, text=True).stdout)
+    # 100000 is the nominal rate, so one step is 10 ppm.
+    for dev in (0, 1):
+        subprocess.run(["amixer", "-q", "-c", "Loop", "cset", f"iface=PCM,name='PCM Rate Shift 100000',device={dev}", str(100000 + PPM // 10)])
+    # The computer appears only now; the network side has been running all along.
+    start("aplay", "aplay", "-q", "-D", "hw:Loop,1,0", *raw, D / "tone.raw")
+    start("arecord", "arecord", "-q", "-D", "hw:Loop,1,0", *raw, "-d", SECONDS + 25, D / "out.raw").wait(SECONDS + 60)
+    assert a.poll() is None, "the daemon died"
+    x = array.array("i")
+    x.frombytes((D / "out.raw").read_bytes()[: -8] if (D / "out.raw").stat().st_size % 8 else (D / "out.raw").read_bytes())
+    ok = check(x[0::2], "left") & check(x[1::2], "right")
+    log = (D / "a.log").read_text()
+    print("\n".join(l for l in log.splitlines() if "capture" in l or "playback" in l)[-2500:])
+    assert ok
+    print("USB test passed")
+
+
+try:
+    main()
+except BaseException:
+    for f in sorted(D.glob("*.log")):
+        print("---", f.name, "\n" + f.read_text()[-2500:])
+    raise
+finally:
+    for p in procs:
+        p.kill()

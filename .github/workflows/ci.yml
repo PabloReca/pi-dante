@@ -53,6 +53,18 @@ jobs:
       - name: Two devices through the web API
         run: sudo python3 tools/e2e/api_loop.py target/release $(ip -o -4 route show default | awk '{print $5; exit}')
 
+  usb-loop:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v5
+      - run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev alsa-utils linux-modules-extra-$(uname -r)
+      - run: cargo build --release --locked -p pi-dante --bins --examples
+      - name: Same clock rate
+        run: sudo python3 tools/e2e/usb_loop.py target/release $(ip -o -4 route show default | awk '{print $5; exit}') 0 60
+      - name: Computer clock 100 ppm fast
+        if: always()
+        run: sudo python3 tools/e2e/usb_loop.py target/release $(ip -o -4 route show default | awk '{print $5; exit}') 100 90
+
   package:
     needs: ui
     runs-on: ubuntu-24.04-arm
