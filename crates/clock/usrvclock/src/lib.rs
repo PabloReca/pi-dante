@@ -344,6 +344,13 @@ impl Drop for Server {
     }
 }
 
+/// Identifies a server socket, to notice that the server was restarted.
+fn socket_identity(path: &std::path::Path) -> Option<(u64, u64, i64, i64)> {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::metadata(path).ok()?;
+    Some((m.dev(), m.ino(), m.ctime(), m.ctime_nsec()))
+}
+
 fn client_socket_path(counter: i32) -> PathBuf {
     let mut path = std::env::temp_dir();
     path.push(format!("usrvclock-client.{}.{}", std::process::id(), counter));
@@ -462,9 +469,11 @@ impl AsyncClient {
                     file_to_delete: &Mutex<Option<PathBuf>>
                 ) {
                     let mut socket_opt: Option<(tokio::net::UnixDatagram, PathBuf)> = None;
+                    let mut server_identity = None;
                     let mut counter: i32 = 0;
                     loop {
                         if socket_opt.is_none() {
+                            server_identity = socket_identity(&path);
                             let local_path = client_socket_path(counter);
                             counter += 1;
                             let result = tokio::net::UnixDatagram::bind(&local_path);
@@ -486,8 +495,12 @@ impl AsyncClient {
                         }
                         if let Some((socket, local_path)) = &socket_opt {
                             let mut buff = [0u8; OVERLAY_SIZE_BYTES];
-                            match socket.recv(&mut buff).await {
-                                Ok(size) => {
+                            // A datagram socket does not report that the server is gone, so check from time to time.
+                            let received = tokio::time::timeout(Duration::from_secs(1), socket.recv(&mut buff)).await;
+                            let lost = match received {
+                                Err(_) => socket_identity(&path) != server_identity,
+                                Ok(Err(_)) => true,
+                                Ok(Ok(size)) => {
                                     match ClockOverlay::decode(&buff[0..size]) {
                                         Ok(v) => {
                                             let _ = tx.send(Some(v));
@@ -496,12 +509,13 @@ impl AsyncClient {
                                             (error_handler)(e);
                                         }
                                     }
-                                },
-                                _ => {
-                                    let _ = std::fs::remove_file(&local_path);
-                                    *file_to_delete.lock().unwrap() = None;
-                                    socket_opt = None;
+                                    false
                                 }
+                            };
+                            if lost {
+                                let _ = std::fs::remove_file(local_path);
+                                *file_to_delete.lock().unwrap() = None;
+                                socket_opt = None;
                             }
                         }
                     }
@@ -600,6 +614,26 @@ mod tests {
         }
         client.stop().await.unwrap();
         server_thr.join().unwrap();
+    }
+
+    #[cfg(feature="tokio")]
+    #[tokio::test]
+    async fn client_survives_server_restart() {
+        let path: PathBuf = "/tmp/usrvclock-test-restart".into();
+        let client = AsyncClient::start(path.clone(), Box::new(|e| panic!("{e:?}")));
+        let mut receiver = client.subscribe();
+        for generation in 1..=2 {
+            let overlay = ClockOverlay { clock_id: 33, last_sync: generation, shift: 0, freq_scale: 0.0 };
+            let mut server = Server::new(path.clone()).unwrap();
+            let mut received = false;
+            for _ in 0..40 {
+                server.send(overlay);
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                received |= receiver.borrow_and_update().is_some_and(|o| o.last_sync == generation);
+            }
+            assert!(received, "server number {generation}");
+        }
+        client.stop().await.unwrap();
     }
 
     #[test]

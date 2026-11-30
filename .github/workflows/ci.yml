@@ -54,17 +54,16 @@ jobs:
         run: sudo python3 tools/e2e/api_loop.py target/release $(ip -o -4 route show default | awk '{print $5; exit}')
 
   usb-loop:
-    # The ARM runner kernel has no snd-aloop.
+    # The runner kernels have no snd-aloop, so this boots a regular Ubuntu kernel in a VM.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
-      - run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev alsa-utils && (sudo apt-get install -y linux-modules-extra-$(uname -r) || apt-cache search linux-modules-extra | grep azure | tail -5)
+      - run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev alsa-utils virtme-ng qemu-system-x86 linux-image-generic linux-modules-extra-6.8.0-*-generic usbutils || true
       - run: cargo build --release --locked -p pi-dante --bins
-      - name: Same clock rate
-        run: sudo python3 tools/e2e/usb_loop.py target/release $(ip -o -4 route show default | awk '{print $5; exit}') 0 60
-      - name: Computer clock 100 ppm fast
-        if: always()
-        run: sudo python3 tools/e2e/usb_loop.py target/release $(ip -o -4 route show default | awk '{print $5; exit}') 100 90
+      - run: ls -la /dev/kvm /boot/vmlinuz-*; ls /lib/modules; vng --version
+      - name: USB audio in a VM
+        timeout-minutes: 15
+        run: sudo tools/e2e/vm.sh "$(ls /boot/vmlinuz-*-generic | sort -V | tail -1)"
 
   package:
     needs: ui
