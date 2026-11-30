@@ -1,6 +1,6 @@
 #!/bin/bash
 # Tone (A) -> network -> loopback (B) -> network -> recording (A), with a simulated clock.
-# Usage: network_loop.sh [seconds], then check_tone.py. Needs a release build of bins and examples.
+# Usage: network_loop.sh [seconds], then check_tone.py. Needs a release build.
 ROOT=$(cd "$(dirname "$0")/../.." && pwd); mkdir -p /tmp/pdt; cd /tmp/pdt; rm -f *.raw *.log
 BIN=$ROOT/target/release
 cat > a.toml <<T
@@ -20,7 +20,7 @@ clock_path = "/tmp/pdt-clock"
 inferno = { PROCESS_ID = "102", ALT_PORT = "14500" }
 subscriptions = [{ rx = 1, channel = "01", device = "pdtest-a" }, { rx = 2, channel = "02", device = "pdtest-a" }]
 T
-$BIN/examples/fake_clock /tmp/pdt-clock > clock.log 2>&1 & C=$!
+$BIN/pi-dante lab-clock --socket /tmp/pdt-clock > clock.log 2>&1 & C=$!
 export HOME=/tmp/pdt
 sleep 1
 $BIN/pi-dante audio --config a.toml --record rx.raw > a.log 2>&1 & A=$!

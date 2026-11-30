@@ -61,6 +61,11 @@ enum Command {
         #[arg(long, default_value = "/etc/pi-dante/clock.toml")]
         config: PathBuf,
     },
+    /// Use this computer's own clock instead of the network clock. For tests without other devices.
+    LabClock {
+        #[arg(long, default_value = "/tmp/ptp-usrvclock")]
+        socket: PathBuf,
+    },
     /// Run the web service.
     Web {
         #[arg(long, default_value = "0.0.0.0:80")]
@@ -142,6 +147,7 @@ async fn main() {
             let options = pi_dante_web::Options { audio_socket, clock_socket, password_file, root: "/".into() };
             pi_dante_web::serve(&listen, options).await.map_err(|e| format!("{listen}: {e}"))
         }
+        Command::LabClock { socket } => lab_clock(socket),
         Command::SetPassword { file } => set_password(&file),
         Command::Usb { action, config } => usb_command(action, &config),
         #[cfg(target_os = "linux")]
@@ -177,6 +183,16 @@ fn set_password(file: &Path) -> Result<(), String> {
     }
     println!("password saved");
     Ok(())
+}
+
+fn lab_clock(socket: PathBuf) -> Result<(), String> {
+    let mut server = usrvclock::Server::new(socket.clone()).map_err(|e| format!("{}: {e}", socket.display()))?;
+    let overlay = usrvclock::ClockOverlay { clock_id: libc::CLOCK_MONOTONIC as i64, last_sync: 0, shift: 0, freq_scale: 0.0 };
+    println!("lab clock running; other devices are not synchronised with it");
+    loop {
+        server.send(overlay);
+        thread::sleep(Duration::from_millis(100));
+    }
 }
 
 fn systemctl(args: &[&str]) {

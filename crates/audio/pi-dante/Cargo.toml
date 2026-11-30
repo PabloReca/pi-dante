@@ -22,13 +22,11 @@ serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "sync", "time"] }
 toml.workspace = true
+usrvclock.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 statime-linux = { path = "../../clock/statime-linux" }
 alsa-sys-all = { path = "../alsa-sys-all" }
-
-[dev-dependencies]
-usrvclock.workspace = true
 
 [package.metadata.deb]
 maintainer = "PabloReca <114147524+PabloReca@users.noreply.github.com>"

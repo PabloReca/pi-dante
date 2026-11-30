@@ -52,7 +52,7 @@ def main():
         tone.append(v)
     (D / "tone.raw").write_bytes(tone.tobytes())
     raw = ["-t", "raw", "-f", "S32_LE", "-c", "2", "-r", str(RATE), "--period-size", "480", "--buffer-size", "4800"]
-    start("clock", BIN / "examples/fake_clock", D / "clock")
+    start("clock", BIN / "pi-dante", "lab-clock", "--socket", D / "clock")
     time.sleep(1)
     start("b", BIN / "pi-dante", "audio", "--config", D / "b.toml")
     a = start("a", BIN / "pi-dante", "audio", "--config", D / "a.toml")

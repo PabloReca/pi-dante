@@ -55,8 +55,8 @@ echo "usb setting"
 run 'mkdir -p /boot/firmware; printf "arm_64bit=1\n" > /boot/firmware/config.txt; pi-dante usb enable; grep -q dr_mode=peripheral /boot/firmware/config.txt; systemctl is-enabled pi-dante-usb; pi-dante usb status'
 run 'pi-dante usb disable; test "$(cat /boot/firmware/config.txt)" = "arm_64bit=1"; ! systemctl is-enabled pi-dante-usb'
 
-echo "experiment: PTPv2 leader (not required to work)"
-run 'cp /etc/pi-dante/clock.toml /root/; sed -i "s/slave-only = true/slave-only = false/; s/PTPv1/PTPv2/" /etc/pi-dante/clock.toml; systemctl restart pi-dante-clock pi-dante-audio; sleep 20; curl -fsS localhost/api/state | grep -oE "\"clock\":\{.*\}|\"clock_ready\":[a-z]+"; journalctl -u pi-dante-clock -n 12 --no-pager -o cat; cp /root/clock.toml /etc/pi-dante/; systemctl restart pi-dante-clock pi-dante-audio; sleep 3' || true
+echo "lab clock"
+run 'systemctl stop pi-dante-clock; (setsid pi-dante lab-clock >/dev/null 2>&1 &); sleep 4; curl -fsS localhost/api/state | grep -q "\"clock_ready\":true"; pkill -f lab-clock; systemctl start pi-dante-clock'
 
 echo "upgrade keeps local settings"
 run 'sed -i "s/latency_ms = 10.0/latency_ms = 12.0/" /etc/pi-dante/audio.toml; apt-get install -y -q --reinstall /pi-dante.deb; grep -q "latency_ms = 12.0" /etc/pi-dante/audio.toml; test -s /etc/pi-dante/web-password'

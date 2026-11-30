@@ -75,7 +75,7 @@ def main():
         api[n] = Api(port)
 
     until("status before the clock", lambda: api["a"].audio()["clock_ready"] is False)
-    start("clock", BIN / "examples/fake_clock", D / "clock")
+    start("clock", BIN / "pi-dante", "lab-clock", "--socket", D / "clock")
     until("clock ready", lambda: api["a"].audio()["clock_ready"] and api["b"].audio()["clock_ready"])
     assert api["a"].call("/api/control", {"cmd": "restart"})[0] == 401
     for x in api.values():

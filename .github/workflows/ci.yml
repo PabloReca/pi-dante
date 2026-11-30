@@ -44,7 +44,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev
-      - run: cargo build --release --locked -p pi-dante --bins --examples
+      - run: cargo build --release --locked -p pi-dante --bins
       - name: Two devices over the network
         run: |
           IF=$(ip -o -4 route show default | awk '{print $5; exit}')
@@ -54,11 +54,12 @@ jobs:
         run: sudo python3 tools/e2e/api_loop.py target/release $(ip -o -4 route show default | awk '{print $5; exit}')
 
   usb-loop:
-    runs-on: ubuntu-24.04-arm
+    # The ARM runner kernel has no snd-aloop.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
-      - run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev alsa-utils linux-modules-extra-$(uname -r)
-      - run: cargo build --release --locked -p pi-dante --bins --examples
+      - run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev alsa-utils && (sudo apt-get install -y linux-modules-extra-$(uname -r) || apt-cache search linux-modules-extra | grep azure | tail -5)
+      - run: cargo build --release --locked -p pi-dante --bins
       - name: Same clock rate
         run: sudo python3 tools/e2e/usb_loop.py target/release $(ip -o -4 route show default | awk '{print $5; exit}') 0 60
       - name: Computer clock 100 ppm fast
