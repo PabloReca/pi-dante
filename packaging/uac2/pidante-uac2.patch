@@ -1,0 +1,74 @@
+--- f_uac2.c.orig	2026-12-02 21:15:22
++++ f_uac2.c	2026-12-02 21:15:22
+@@ -52,6 +52,8 @@
+ 
+ #define EPIN_EN(_opts) ((_opts)->p_chmask != 0)
+ #define EPOUT_EN(_opts) ((_opts)->c_chmask != 0)
++/* pi-dante: one clock shared by playback and capture */
++#define SHARED_CLK(_opts) (EPIN_EN(_opts) && EPOUT_EN(_opts))
+ #define FUIN_EN(_opts) (EPIN_EN(_opts) \
+ 				&& ((_opts)->p_mute_present \
+ 				|| (_opts)->p_volume_present))
+@@ -832,7 +834,8 @@
+ 	if (EPIN_EN(opts))
+ 		headers[i++] = USBDHDR(&in_clk_src_desc);
+ 	if (EPOUT_EN(opts)) {
+-		headers[i++] = USBDHDR(&out_clk_src_desc);
++		if (!SHARED_CLK(opts))
++			headers[i++] = USBDHDR(&out_clk_src_desc);
+ 		headers[i++] = USBDHDR(&usb_out_it_desc);
+ 
+ 		if (FUOUT_EN(opts))
+@@ -906,10 +909,12 @@
+ 		out_feature_unit_desc->bUnitID = i++;
+ 	if (FUIN_EN(opts))
+ 		in_feature_unit_desc->bUnitID = i++;
+-	if (EPOUT_EN(opts))
++	if (EPOUT_EN(opts) && !SHARED_CLK(opts))
+ 		out_clk_src_desc.bClockID = i++;
+ 	if (EPIN_EN(opts))
+ 		in_clk_src_desc.bClockID = i++;
++	if (SHARED_CLK(opts))
++		out_clk_src_desc.bClockID = in_clk_src_desc.bClockID;
+ 
+ 	usb_out_it_desc.bCSourceID = out_clk_src_desc.bClockID;
+ 
+@@ -953,7 +958,8 @@
+ 	if (EPOUT_EN(opts)) {
+ 		u16 len = le16_to_cpu(ac_hdr_desc.wTotalLength);
+ 
+-		len += sizeof(out_clk_src_desc);
++		if (!SHARED_CLK(opts))
++			len += sizeof(out_clk_src_desc);
+ 		len += sizeof(usb_out_it_desc);
+ 
+ 		if (FUOUT_EN(opts))
+@@ -1044,15 +1050,15 @@
+ 	strings_fn[STR_USB_IT_CH].s = uac2_opts->c_it_ch_name;
+ 	strings_fn[STR_IO_OT].s = uac2_opts->c_ot_name;
+ 	strings_fn[STR_FU_OUT].s = uac2_opts->c_fu_vol_name;
+-	strings_fn[STR_AS_OUT_ALT0].s = "Playback Inactive";
+-	strings_fn[STR_AS_OUT_ALT1].s = "Playback Active";
++	strings_fn[STR_AS_OUT_ALT0].s = uac2_opts->function_name;
++	strings_fn[STR_AS_OUT_ALT1].s = uac2_opts->function_name;
+ 
+ 	strings_fn[STR_IO_IT].s = uac2_opts->p_it_name;
+ 	strings_fn[STR_IO_IT_CH].s = uac2_opts->p_it_ch_name;
+ 	strings_fn[STR_USB_OT].s = uac2_opts->p_ot_name;
+ 	strings_fn[STR_FU_IN].s = uac2_opts->p_fu_vol_name;
+-	strings_fn[STR_AS_IN_ALT0].s = "Capture Inactive";
+-	strings_fn[STR_AS_IN_ALT1].s = "Capture Active";
++	strings_fn[STR_AS_IN_ALT0].s = uac2_opts->function_name;
++	strings_fn[STR_AS_IN_ALT1].s = uac2_opts->function_name;
+ 
+ 	us = usb_gstrings_attach(cdev, fn_strings, ARRAY_SIZE(strings_fn));
+ 	if (IS_ERR(us))
+@@ -1714,6 +1720,8 @@
+ 	dev_dbg(&agdev->gadget->dev, "%s val: %d.\n", __func__, val);
+ 	if (uac2->clock_id == USB_IN_CLK_ID) {
+ 		u_audio_set_playback_srate(agdev, val);
++		if (SHARED_CLK(g_audio_to_uac2_opts(agdev)))
++			u_audio_set_capture_srate(agdev, val);
+ 	} else if (uac2->clock_id == USB_OUT_CLK_ID) {
+ 		u_audio_set_capture_srate(agdev, val);
+ 	}

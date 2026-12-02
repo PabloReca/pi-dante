@@ -87,6 +87,10 @@ impl Gadget {
             put(&format!("functions/uac2.usb0/{side}_ssize"), "4")?;
         }
         put("functions/uac2.usb0/c_sync", "adaptive")?;
+        // Names the computer shows. Older kernels lack these files.
+        for name in ["function_name", "if_ctrl_name", "clksrc_in_name", "clksrc_out_name"] {
+            let _ = put(&format!("functions/uac2.usb0/{name}"), "pi-dante");
+        }
         put("configs/c.1/strings/0x409/configuration", "Audio")?;
         put("configs/c.1/MaxPower", "250")?;
         symlink(g.join("functions/uac2.usb0"), g.join("configs/c.1/uac2.usb0"))?;
@@ -172,6 +176,7 @@ mod tests {
         g.start("123").unwrap();
         let read = |p: &str| fs::read_to_string(g.dir().join(p)).unwrap();
         assert_eq!((read("functions/uac2.usb0/c_chmask"), read("UDC")), ("3".into(), "1000480000.usb".into()));
+        assert_eq!(read("functions/uac2.usb0/if_ctrl_name"), "pi-dante");
         assert!(g.running() && g.dir().join("configs/c.1/uac2.usb0").is_symlink());
         g.start("123").unwrap();
         fs::remove_dir_all(d).unwrap();

@@ -1,0 +1,6 @@
+#!/bin/sh
+set -e
+if command -v dkms >/dev/null 2>&1; then
+    dkms remove pi-dante-uac2/1 --all >/dev/null 2>&1 || true
+fi
+#DEBHELPER#

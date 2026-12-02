@@ -13,7 +13,8 @@ Turn a Raspberry Pi 5 into a USB audio interface for audio-over-IP networks, com
 | PTPv1 clock (leader, for tests) | Tested against our own follower |
 | Web UI and API | Tested in a browser and end to end |
 | PTPv1 clock (follower) | Starts and waits for a leader; not tested with one yet in this version |
-| Real Dante hardware, real USB port, long runs | **Not tested yet** |
+| USB-C to a Mac, Pi on PoE | Shows up as one sound card at 480 Mbit/s; audio not tested yet |
+| Real Dante hardware, Windows, long runs | **Not tested yet** |
 
 ## Requirements
 
@@ -47,7 +48,9 @@ sudo reboot
 
 Then choose the USB mode in the web interface and connect the USB-C port to the computer. `sudo pi-dante usb disable` undoes it.
 
-**Power:** with PoE, a USB cable can join two 5 V supplies. Check the HAT documentation or use a cable that does not carry 5 V before connecting a computer.
+The card shows up as one device named "pi-dante". That needs the one-clock kernel module the package builds with DKMS (`sudo apt install dkms linux-headers-rpi-2712` first, see `packaging/uac2`); without it the computer shows two devices.
+
+**Power:** on PoE, the Pi 5 puts its 5 V on the USB-C port. A USB cable then joins two 5 V supplies, and a Mac did not connect at all. It worked only after removing the protection MOSFET marked G73 next to the USB-C port, which cuts that path (the Pi can then no longer be powered over USB-C). That is a board modification at your own risk.
 
 ### Without a clock leader
 

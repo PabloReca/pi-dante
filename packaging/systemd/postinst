@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ] && command -v dkms >/dev/null 2>&1; then
+    dkms add pi-dante-uac2/1 >/dev/null 2>&1 || true
+    dkms install pi-dante-uac2/1 >/dev/null 2>&1 || echo "pi-dante: could not build the one-clock USB audio module; the stock one stays in use" >&2
+fi
+#DEBHELPER#

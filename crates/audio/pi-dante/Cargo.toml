@@ -1,7 +1,7 @@
 [package]
 name = "pi-dante"
 description = "USB and network audio daemon for the Raspberry Pi"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 license = "GPL-3.0-or-later"
 authors = ["PabloReca"]
@@ -34,6 +34,7 @@ maintainer = "PabloReca <114147524+PabloReca@users.noreply.github.com>"
 section = "sound"
 priority = "optional"
 depends = "$auto, systemd"
+recommends = "dkms, linux-headers-rpi-2712"
 extended-description = "Unofficial and experimental. Not affiliated with Audinate."
 maintainer-scripts = "../../../packaging/systemd"
 conf-files = ["/etc/pi-dante/audio.toml", "/etc/pi-dante/clock.toml"]
@@ -45,6 +46,14 @@ assets = [
     ["../../../packaging/tmpfiles/pi-dante.conf", "usr/lib/tmpfiles.d/", "644"],
     ["../../../LICENSE", "usr/share/doc/pi-dante/", "644"],
     ["../../../CREDITS.md", "usr/share/doc/pi-dante/", "644"],
+    ["../../../packaging/uac2/dkms.conf", "usr/src/pi-dante-uac2-1/", "644"],
+    ["../../../packaging/uac2/Kbuild", "usr/src/pi-dante-uac2-1/", "644"],
+    ["../../../packaging/uac2/f_uac2.c", "usr/src/pi-dante-uac2-1/", "644"],
+    ["../../../packaging/uac2/u_uac2.h", "usr/src/pi-dante-uac2-1/", "644"],
+    ["../../../packaging/uac2/u_audio.h", "usr/src/pi-dante-uac2-1/", "644"],
+    ["../../../packaging/uac2/uac_common.h", "usr/src/pi-dante-uac2-1/", "644"],
+    ["../../../packaging/uac2/pidante-uac2.patch", "usr/src/pi-dante-uac2-1/", "644"],
+    ["../../../packaging/uac2/README.md", "usr/src/pi-dante-uac2-1/", "644"],
 ]
 systemd-units = [
     { unit-name = "pi-dante-clock", unit-scripts = "../../../packaging/systemd", enable = true, start = true },
