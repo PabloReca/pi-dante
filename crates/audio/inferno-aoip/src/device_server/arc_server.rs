@@ -206,6 +206,11 @@ pub async fn run_server(
             self_info.tx_channels.len().min(32).try_into().unwrap(),
             self_info.tx_channels.iter().enumerate(),
             |(channel_index, ch), bytes| {
+              // Like Dante devices: only renamed channels are listed
+              let name = ch.friendly_name.read().unwrap().clone();
+              if name == ch.factory_name {
+                return None;
+              }
               if !wrote {
                 bytes.write_u32(0);
                 wrote = true;
@@ -214,10 +219,7 @@ pub async fn run_server(
               Some(get_transmit_channels_friendly_names::ChannelDescriptor {
                 channel_id_1: channel_id,
                 channel_id_2: channel_id,
-                friendly_name_offset: write_0term_str_to_bytebuffer(
-                  bytes,
-                  &ch.friendly_name.read().unwrap(),
-                ),
+                friendly_name_offset: write_0term_str_to_bytebuffer(bytes, &name),
               })
             },
           )
