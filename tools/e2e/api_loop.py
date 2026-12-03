@@ -97,7 +97,9 @@ def main():
     peaks = lambda n: [c["peak_db"] for c in api[n].audio()["rx"]]
     until("b hears a's oscillator", lambda: all(abs(p + 20) < 0.5 for p in peaks("b")))
     assert api["b"].audio()["tone"] == {"on": False, "hz": 997.0, "dbfs": -20.0}
-    until("a hears silence from b", lambda: peaks("a") == [None, None])
+    # Silence over the network is the 24-bit dither, far below any signal.
+    silent = lambda n: all(p is None or p < -100 for p in peaks(n))
+    until("a hears silence from b", lambda: silent("a"))
 
     # The oscillator switches at once, without a restart.
     api["b"].ok({"cmd": "set_tone", "on": True})
@@ -105,7 +107,7 @@ def main():
     until("a hears b's oscillator", lambda: all(abs(p + 20) < 0.5 for p in peaks("a")), seconds=3)
     time.sleep(8)
     api["b"].ok({"cmd": "set_tone", "on": False})
-    until("and silence again", lambda: peaks("a") == [None, None], seconds=5)
+    until("and silence again", lambda: silent("a"), seconds=5)
     assert b.poll() is None, "the oscillator must not restart the audio"
 
     api["b"].ok({"cmd": "set_channels", "rx": 2, "tx": 4})

@@ -79,13 +79,13 @@ OLD=$(run 'systemctl show -p MainPID --value pi-dante-audio')
 api() { run "curl -fsS -b /root/c -H 'content-type: application/json' -d '$1' localhost/api/control"; }
 echo "the oscillator switches without a restart"
 api '{"cmd":"set_tone","on":true}'
-run 'curl -fsS localhost/api/state | grep -q "\"tone\":{\"on\":true"'
+run 'curl -fsS localhost/api/state | grep -o "\"tone\":{[^}]*}" | grep -q "\"on\":true"'
 test "$OLD" = "$(run 'systemctl show -p MainPID --value pi-dante-audio')"
 echo "a restart from the web restarts the audio, with the oscillator off"
 api '{"cmd":"restart"}'
 sleep 6
 test "$OLD" != "$(run 'systemctl show -p MainPID --value pi-dante-audio')"
-run 'curl -fsS localhost/api/state | grep -q "\"tone\":{\"on\":false"'
+run 'curl -fsS localhost/api/state | grep -o "\"tone\":{[^}]*}" | grep -q "\"on\":false"'
 
 echo "one service for everything"
 pids() { run 'systemctl show -p MainPID --value pi-dante-clock pi-dante-audio pi-dante-web' | xargs; }
