@@ -58,9 +58,11 @@ run 'ls -l /tmp; test -S /tmp/ptp-usrvclock; ls /tmp/usrvclock-client.*'
 echo "web"
 run 'curl -fsS localhost/ | grep -q "/assets/index-"'
 STATE=$(run 'curl -fsS localhost/api/state'); echo "$STATE"
-python3 - "$STATE" <<'P'
+PACKAGE=$(run "dpkg-query -W -f '\${Version}' pi-dante")
+python3 - "$STATE" "${PACKAGE%-*}" <<'P'
 import json, sys
 s = json.loads(sys.argv[1])
+assert s["version"] == sys.argv[2], ("the web shows version", s["version"], "package", sys.argv[2])
 assert s["audio"]["clock_ready"] is False and len(s["audio"]["rx"]) == 2
 assert s["clock"]["port_state"] == "Listening", s["clock"]
 assert s["system"]["cores"] and s["system"]["memory"] and s["system"]["network"]

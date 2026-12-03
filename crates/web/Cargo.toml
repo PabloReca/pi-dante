@@ -1,7 +1,7 @@
 [package]
 name = "pi-dante-web"
 description = "HTTP API and web UI for pi-dante"
-version = "0.3.0"
+version.workspace = true
 edition = "2021"
 license = "GPL-3.0-or-later"
 publish = false
