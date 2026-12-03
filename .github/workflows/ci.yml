@@ -35,8 +35,13 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev
+      - run: rustup component add rustfmt clippy
+      - run: cargo fmt --all --check
+      # Our crates; the vendored ones (Inferno, Statime, ...) keep their upstream warnings.
+      - run: cargo clippy --locked --all-targets --no-deps -p pi-dante -p pi-dante-engine -p pi-dante-leader -p pi-dante-control -p pi-dante-web -- -D warnings
       - run: cargo build --workspace --locked
-      - run: cargo test --workspace --locked --lib --bins
+      # Unit, integration and doc tests, including Inferno's loopback and Dante Controller answers.
+      - run: cargo test --workspace --locked
       - run: bash -n tools/e2e/*.sh
 
   network-loop:
