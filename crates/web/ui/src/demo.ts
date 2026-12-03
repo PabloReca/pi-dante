@@ -46,7 +46,7 @@ function state(): State {
       network: [{ name: 'eth0', up: true, mbps: 1000, address: '192.168.10.108', rx_bps: 3.1e6, tx_bps: 2.9e6, errors: 0 }],
     },
     audio: {
-      name: 'pi-dante', max_channels: 64, max_usb_channels: 27, version: '0.5.0', tone: { on: tone, hz: 1000, dbfs: toneDbfs, channels: toneChannels.filter((c) => c <= counts.tx) }, sample_rate: 48000,
+      name: 'pi-dante', max_channels: 64, max_usb_channels: 64, version: '0.5.0', tone: { on: tone, hz: 1000, dbfs: toneDbfs, channels: toneChannels.filter((c) => c <= counts.tx) }, sample_rate: 48000,
       latency_ms: 10, clock_ready: true, uptime_s: (t - began) / 1000, rx, tx,
       usb: { capture: stream(true), playback: stream(true) },
       devices,
@@ -66,7 +66,6 @@ function control(b: any) {
     if (b.channels) toneChannels = b.channels
     if (b.dbfs !== undefined) toneDbfs = b.dbfs
   }
-  if (b.cmd === 'set_channels' && (b.rx > 27 || b.tx > 27)) throw new Error('the USB sound card allows up to 27 channels each way')
   if (b.cmd === 'set_channels') {
     counts = { rx: b.rx, tx: b.tx }
     for (const k of [...sources.keys()]) if (k >= b.rx) sources.delete(k)

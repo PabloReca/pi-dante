@@ -6,6 +6,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// The stock kernel module takes channels as a mask of the 27 speaker positions UAC2 defines.
+const STOCK_MAX_CHANNELS: usize = 27;
+
 const BEGIN: &str = "# pi-dante usb begin";
 const END: &str = "# pi-dante usb end";
 const BLOCK: &str = "[pi5]\ndtoverlay=dwc2,dr_mode=peripheral\n[all]";
@@ -104,10 +107,26 @@ impl Gadget {
         put("strings/0x409/serialnumber", serial)?;
         put("strings/0x409/manufacturer", "pi-dante")?;
         put("strings/0x409/product", "pi-dante")?;
+        // pi-dante's module (packaging/uac2) also takes a plain count, up to 64 and beyond.
+        let counts = g.join("functions/uac2.usb0/p_channels").exists();
+        let most = self.playback.max(self.capture);
+        if !counts && most > STOCK_MAX_CHANNELS {
+            return Err(io::Error::other(format!(
+                "{most} channels need pi-dante's USB module (DKMS package pi-dante-uac2); the stock one takes up to {STOCK_MAX_CHANNELS}"
+            )));
+        }
         let mask = |n: usize| (((1u64 << n) - 1) as u32).to_string();
-        // c_*: from the computer. p_*: to the computer. A mask of 0 leaves that direction out.
+        // c_*: from the computer. p_*: to the computer. 0 channels leaves that direction out.
         for (side, n) in [("c", self.capture), ("p", self.playback)] {
-            put(&format!("functions/uac2.usb0/{side}_chmask"), &mask(n))?;
+            if counts {
+                put(&format!("functions/uac2.usb0/{side}_chmask"), "0")?;
+                put(&format!("functions/uac2.usb0/{side}_channels"), &n.to_string())?;
+                // They do not fit a descriptor past 61 channels, and pi-dante does not apply them.
+                put(&format!("functions/uac2.usb0/{side}_mute_present"), "0")?;
+                put(&format!("functions/uac2.usb0/{side}_volume_present"), "0")?;
+            } else {
+                put(&format!("functions/uac2.usb0/{side}_chmask"), &mask(n))?;
+            }
             put(&format!("functions/uac2.usb0/{side}_srate"), "48000")?;
             put(&format!("functions/uac2.usb0/{side}_ssize"), "4")?;
         }
@@ -208,6 +227,44 @@ mod tests {
         assert!(g.running() && g.dir().join("configs/c.1/uac2.usb0").is_symlink());
         // Starting again rebuilds it; a plain directory, unlike configfs, cannot be removed with its files.
         assert!(g.start("123").unwrap_err().contains("cannot remove the old USB gadget"));
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    /// A fake configfs: the function directory already has the attributes the module offers.
+    fn fake(name: &str, attributes: &[&str]) -> (PathBuf, Gadget, Gadget) {
+        let d = std::env::temp_dir().join(format!("pi-dante-{name}-{}", std::process::id()));
+        let f = d.join("kernel/config/usb_gadget/pi-dante/functions/uac2.usb0");
+        fs::create_dir_all(&f).unwrap();
+        for a in attributes {
+            fs::write(f.join(a), "0").unwrap();
+        }
+        fs::create_dir_all(d.join("class/udc/1000480000.usb")).unwrap();
+        (d.clone(), Gadget::new(&d, 64, 64), Gadget::new(&d, 27, 2))
+    }
+
+    #[test]
+    fn counts_with_the_pi_dante_module() {
+        let (d, g, _) = fake("count", &["p_channels", "c_channels"]);
+        g.build("1", "1000480000.usb").unwrap();
+        let read = |p: &str| fs::read_to_string(g.dir().join("functions/uac2.usb0").join(p)).unwrap();
+        // A count, not a mask: past the 27 speaker positions. Mute and volume controls do not fit
+        // 64 channels in a descriptor, and pi-dante does not apply them.
+        for side in ["p", "c"] {
+            assert_eq!(read(&format!("{side}_channels")), "64");
+            assert_eq!(read(&format!("{side}_chmask")), "0");
+            assert_eq!(read(&format!("{side}_mute_present")), "0");
+            assert_eq!(read(&format!("{side}_volume_present")), "0");
+        }
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn stock_module_takes_up_to_27() {
+        let (d, wide, narrow) = fake("stock", &[]);
+        assert!(wide.build("1", "1000480000.usb").unwrap_err().to_string().contains("pi-dante-uac2"));
+        narrow.build("1", "1000480000.usb").unwrap();
+        let read = |p: &str| fs::read_to_string(narrow.dir().join("functions/uac2.usb0").join(p)).unwrap();
+        assert_eq!((read("p_chmask"), read("c_chmask")), ("134217727".into(), "3".into()));
         fs::remove_dir_all(d).unwrap();
     }
 }

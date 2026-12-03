@@ -9,7 +9,7 @@ const base = () => ({
     network: [{ name: 'eth0', up: true, mbps: 1000, address: '10.0.0.5', rx_bps: 2.5e6, tx_bps: 2500, errors: 0 }],
   },
   audio: {
-    name: 'pi-dante', max_channels: 64, max_usb_channels: 27, version: '0.2.0', tone: { on: false, hz: 1000, dbfs: -9, channels: [1, 2] }, sample_rate: 48000, latency_ms: 10, clock_ready: true, uptime_s: 3700,
+    name: 'pi-dante', max_channels: 64, max_usb_channels: 64, version: '0.2.0', tone: { on: false, hz: 1000, dbfs: -9, channels: [1, 2] }, sample_rate: 48000, latency_ms: 10, clock_ready: true, uptime_s: 3700,
     rx: [
       { name: 'RX 1', peak_db: -12.3, source: { channel: '01', device: 'mixer', state: 'receiving' } },
       { name: 'RX 2', peak_db: null },
@@ -471,13 +471,30 @@ test('channel counts can be typed and erased with the keyboard', async ({ page }
   await expect(page.getByRole('button', { name: 'Apply' })).toBeEnabled()
 })
 
-test('the USB sound card caps the channels', async ({ page }) => {
+test('the USB sound card takes 64 channels each way too', async ({ page }) => {
   await open(page, (s) => {
     s.auth.logged_in = true
     s.audio.usb = { capture: { open: true, active: true, drift_ppm: 0, resyncs: 0, xruns: 0 }, playback: { open: true, active: true, drift_ppm: 0, resyncs: 0, xruns: 0 } }
   })
+  const rx = page.getByLabel('Inputs', { exact: true })
+  const apply = page.getByRole('button', { name: 'Apply' })
+  await rx.fill('64')
+  await expect(apply).toBeEnabled()
+  await rx.fill('65')
+  await expect(apply).toBeDisabled()
+  // One limit for both, so the hint does not repeat it for the USB sound card.
+  await expect(page.getByText('Up to 64 each way. Applying restarts the audio.')).toBeVisible()
+})
+
+test('a lower USB limit is still told apart', async ({ page }) => {
+  await open(page, (s) => {
+    s.auth.logged_in = true
+    s.audio.max_usb_channels = 27
+    s.audio.usb = { capture: { open: true, active: true, drift_ppm: 0, resyncs: 0, xruns: 0 }, playback: { open: true, active: true, drift_ppm: 0, resyncs: 0, xruns: 0 } }
+  })
   await page.getByLabel('Inputs', { exact: true }).fill('28')
   await expect(page.getByRole('button', { name: 'Apply' })).toBeDisabled()
+  await expect(page.getByText('Up to 64 each way (27 with the USB sound card). Applying restarts the audio.')).toBeVisible()
 })
 
 test('problems are visible', async ({ page }) => {

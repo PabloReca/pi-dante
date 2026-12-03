@@ -52,7 +52,7 @@
       <label class="grid gap-1 text-sm text-muted">{t.txCount}<input class="field w-24" type="number" min="0" max={maxCount} step="1" disabled={!canEdit} bind:value={txCount} oninput={() => (countsEdited = true)} /></label>
       <button class="btn btn-primary" disabled={!canEdit || !countsChanged || !countsValid} onclick={setChannels}>{t.apply}</button>
     </div>
-    <p class="mt-3 mb-0 text-sm text-muted">{t.channelsHint.replace('{max}', String(audio.max_channels)).replace('{usb}', String(audio.max_usb_channels))}</p>
+    <p class="mt-3 mb-0 text-sm text-muted">{(audio.max_usb_channels < audio.max_channels ? t.channelsHintUsb : t.channelsHint).replace('{max}', String(audio.max_channels)).replace('{usb}', String(audio.max_usb_channels))}</p>
   </section>
 
   {#if audio.usb}

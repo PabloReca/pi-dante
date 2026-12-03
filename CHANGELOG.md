@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- USB sound card with up to 64 channels each way (was 27): pi-dante's kernel module takes a channel count and sends more than 1024 bytes per microframe in 2 or 3 transactions. It now also builds `u_audio`; while it is installed the stock UAC1 gadget does not load.
+- The kernel wrote `bInterval` 0, which computers refuse, when the audio did not fit one transaction per microframe.
+- The USB sound card has no mute or volume controls: they did not fit 64 channels, and pi-dante never applied them.
+
 ## 0.5.0
 
 - One service, `pi-dante`, starts, stops and restarts the clock, audio, web and USB card (upgrading from 0.4 moves the old enablements).

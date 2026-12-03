@@ -7,8 +7,9 @@ use std::{
 
 /// Most channels each way.
 pub const MAX_CHANNELS: usize = 64;
-/// Most channels each way over USB: the kernel gadget takes a 27-bit channel mask.
-pub const MAX_USB_CHANNELS: usize = 27;
+/// Most channels each way over USB, with pi-dante's kernel module (packaging/uac2): 64 of 32 bits
+/// are 1792 bytes per microframe, two high-bandwidth transactions.
+pub const MAX_USB_CHANNELS: usize = 64;
 
 #[derive(serde::Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Channels {
@@ -224,9 +225,11 @@ mod tests {
         c.save_channels(Channels { rx: 1, tx: 40 }).unwrap();
         let c = Config::load(&file).unwrap();
         assert_eq!((c.rx_channels, c.tx_channels, c.subscriptions.len()), (1, 40, 0));
-        // 40 does not fit the USB sound card, so the file wins there.
+        // The USB sound card takes 64 each way too.
         fs::write(&file, format!("state_dir = {:?}", dir)).unwrap();
-        assert_eq!(Config::load(&file).unwrap().tx_channels, 2);
+        c.save_channels(Channels { rx: 64, tx: 64 }).unwrap();
+        let c = Config::load(&file).unwrap();
+        assert_eq!((c.usb(), c.rx_channels, c.tx_channels), (true, 64, 64));
         assert!(c.save_channels(Channels { rx: 0, tx: 0 }).is_err());
         fs::remove_dir_all(dir).unwrap();
     }
@@ -236,7 +239,7 @@ mod tests {
         for bad in [
             "channels = 0",
             "rx_channels = 65",
-            "tx_channels = 28",
+            "tx_channels = 65",
             "tone_dbfs = 3",
             "latency_ms = 0.1",
             "typo = 1",
