@@ -24,7 +24,10 @@ pub fn hash(password: &str) -> Result<String, String> {
         return Err(format!("the password needs at least {MIN_PASSWORD} characters"));
     }
     let salt = SaltString::generate(&mut OsRng);
-    Argon2::default().hash_password(password.as_bytes(), &salt).map(|h| h.to_string()).map_err(|e| e.to_string())
+    Argon2::default()
+        .hash_password(password.as_bytes(), &salt)
+        .map(|h| h.to_string())
+        .map_err(|e| e.to_string())
 }
 
 pub enum Login {
@@ -43,7 +46,11 @@ pub struct Auth {
 
 impl Auth {
     pub fn new(file: impl Into<PathBuf>) -> Self {
-        Self { file: file.into(), sessions: Mutex::default(), failures: Mutex::default() }
+        Self {
+            file: file.into(),
+            sessions: Mutex::default(),
+            failures: Mutex::default(),
+        }
     }
 
     fn stored(&self) -> Option<String> {
@@ -67,8 +74,7 @@ impl Auth {
             }
             *failures = (0, None);
         }
-        let ok = PasswordHash::new(&stored)
-            .is_ok_and(|h| Argon2::default().verify_password(password.as_bytes(), &h).is_ok());
+        let ok = PasswordHash::new(&stored).is_ok_and(|h| Argon2::default().verify_password(password.as_bytes(), &h).is_ok());
         if !ok {
             failures.0 += 1;
             if failures.0 >= MAX_FAILURES {

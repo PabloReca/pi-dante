@@ -15,8 +15,12 @@ use state::PortState;
 
 use self::sequence_id::SequenceIdGenerator;
 pub use crate::datastructures::messages::is_compatible as is_message_buffer_compatible_v2;
-pub use crate::datastructures::messages_v1::{is_compatible as is_message_buffer_compatible_v1, MAX_DATA_LEN};
+pub use crate::datastructures::messages_v1::{
+    is_compatible as is_message_buffer_compatible_v1, MAX_DATA_LEN,
+};
 
+use crate::datastructures::messages_v1::Message as MessageV1;
+use crate::datastructures::messages_v1::MessageBody as MessageBodyV1;
 #[cfg(doc)]
 use crate::PtpInstance;
 use crate::{
@@ -35,8 +39,6 @@ use crate::{
     ptp_instance::{PtpInstanceState, PtpInstanceStateMutex},
     time::{Duration, Time},
 };
-use crate::datastructures::messages_v1::Message as MessageV1;
-use crate::datastructures::messages_v1::MessageBody as MessageBodyV1;
 
 // Needs to be here because of use rules
 macro_rules! actions {
@@ -521,12 +523,11 @@ impl<'a, A: AcceptableMasterList, C: Clock, F: Filter, R: Rng, S: PtpInstanceSta
                         self.handle_delay_req(message.header, delay_request, timestamp)
                     }
                     MessageBody::PDelayReq(_) => self.handle_pdelay_req(message.header, timestamp),
-                    MessageBody::PDelayResp(peer_delay_response) => {
-                        self.handle_peer_delay_response(message.header, peer_delay_response, timestamp)
-                    }
+                    MessageBody::PDelayResp(peer_delay_response) => self
+                        .handle_peer_delay_response(message.header, peer_delay_response, timestamp),
                     _ => self.handle_general_internal(message),
                 }
-            },
+            }
             ProtocolVersion::PTPv1 => {
                 let message = match self.parse_and_filter_v1(data) {
                     ControlFlow::Continue(value) => value,
@@ -538,7 +539,7 @@ impl<'a, A: AcceptableMasterList, C: Clock, F: Filter, R: Rng, S: PtpInstanceSta
                         let actions1 = self.handle_announce_from_v1_sync(&message, sync).reown();
                         let actions2 = self.handle_sync_v1(message.header, sync, timestamp);
                         actions1.concat(actions2)
-                    },
+                    }
                     MessageBodyV1::DelayReq(_delay_request) => {
                         // TODO
                         warn!("got DelayReq, master operation not implemented yet for PTPv1");
@@ -561,7 +562,7 @@ impl<'a, A: AcceptableMasterList, C: Clock, F: Filter, R: Rng, S: PtpInstanceSta
                 };
 
                 self.handle_general_internal(message)
-            },
+            }
             ProtocolVersion::PTPv1 => {
                 let message = match self.parse_and_filter_v1(data) {
                     ControlFlow::Continue(value) => value,
@@ -569,7 +570,7 @@ impl<'a, A: AcceptableMasterList, C: Clock, F: Filter, R: Rng, S: PtpInstanceSta
                 };
 
                 self.handle_general_internal_v1(message)
-            },
+            }
         }
     }
 
@@ -596,16 +597,16 @@ impl<'a, A: AcceptableMasterList, C: Clock, F: Filter, R: Rng, S: PtpInstanceSta
 
     fn handle_general_internal_v1<'b>(&'b mut self, message: MessageV1) -> PortActionIterator<'b> {
         match message.body {
-            MessageBodyV1::FollowUp(follow_up) => self.handle_follow_up_v1(message.header, follow_up),
+            MessageBodyV1::FollowUp(follow_up) => {
+                self.handle_follow_up_v1(message.header, follow_up)
+            }
             MessageBodyV1::DelayResp(delay_response) => {
                 self.handle_delay_resp_v1(message.header, delay_response)
             }
-            MessageBodyV1::Sync(_)
-            | MessageBodyV1::DelayReq(_) => {
+            MessageBodyV1::Sync(_) | MessageBodyV1::DelayReq(_) => {
                 log::warn!("Received event message over general interface");
                 actions![]
-            }
-            // MessageBodyV1::Management(_) => actions![], // TODO
+            } // MessageBodyV1::Management(_) => actions![], // TODO
         }
     }
 

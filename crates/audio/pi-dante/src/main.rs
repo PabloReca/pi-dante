@@ -145,7 +145,10 @@ fn spawn(name: &str, realtime: bool, f: impl FnOnce() + Send + 'static) {
 async fn main() {
     let command = Args::parse().command;
     #[cfg(target_os = "linux")]
-    if let Command::Clock { config, auto_lead: false, .. } = &command {
+    if let Command::Clock {
+        config, auto_lead: false, ..
+    } = &command
+    {
         let config = statime_linux::initialize_logging_parse_config(config);
         return statime_linux::daemon::run_daemon(config).await;
     }
@@ -158,12 +161,26 @@ async fn main() {
             }
             Err(e) => Err(e),
         },
-        Command::Web { listen, audio_socket, clock_socket, password_file } => {
-            let options = pi_dante_web::Options { audio_socket, clock_socket, password_file, root: "/".into() };
+        Command::Web {
+            listen,
+            audio_socket,
+            clock_socket,
+            password_file,
+        } => {
+            let options = pi_dante_web::Options {
+                audio_socket,
+                clock_socket,
+                password_file,
+                root: "/".into(),
+            };
             pi_dante_web::serve(&listen, options).await.map_err(|e| format!("{listen}: {e}"))
         }
         #[cfg(target_os = "linux")]
-        Command::Lead { interface, socket, status_socket } => lead(interface, socket, status_socket).await.map(|_| ()),
+        Command::Lead {
+            interface,
+            socket,
+            status_socket,
+        } => lead(interface, socket, status_socket).await.map(|_| ()),
         Command::LabClock { socket } => lab_clock(socket),
         Command::SetPassword { file } => set_password(&file),
         Command::Usb { action, config } => usb_command(action, &config),
@@ -190,7 +207,13 @@ fn set_password(file: &Path) -> Result<(), String> {
         line.trim_end_matches(['\r', '\n']).to_owned()
     };
     let hash = pi_dante_web::auth::hash(&password)?;
-    let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o640).open(file).map_err(io)?;
+    let mut f = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o640)
+        .open(file)
+        .map_err(io)?;
     f.set_permissions(fs::Permissions::from_mode(0o640)).map_err(io)?;
     writeln!(f, "{hash}").map_err(io)?;
     // Readable by the web service, which runs in the group of the directory.
@@ -207,7 +230,11 @@ fn set_password(file: &Path) -> Result<(), String> {
 async fn lead(interface: String, clock_socket: PathBuf, status_socket: PathBuf) -> Result<bool, String> {
     use std::sync::atomic::{AtomicBool, Ordering};
     let stop = Arc::new(AtomicBool::new(false));
-    let options = pi_dante_leader::Options { interface, clock_socket, status_socket: Some(status_socket) };
+    let options = pi_dante_leader::Options {
+        interface,
+        clock_socket,
+        status_socket: Some(status_socket),
+    };
     let worker = stop.clone();
     let (done, finished) = oneshot::channel();
     spawn("leader", true, move || {
@@ -264,7 +291,9 @@ async fn clock_auto(config: PathBuf, interface: String) -> Result<(), String> {
                 }
             }
             let state = pi_dante_control::read_clock(Path::new(pi_dante_control::CLOCK_SOCKET)).await.ok();
-            let state = state.as_ref().and_then(|c| c["instance"]["port_ds"][0]["port_state"].as_str().map(str::to_owned));
+            let state = state
+                .as_ref()
+                .and_then(|c| c["instance"]["port_ds"][0]["port_state"].as_str().map(str::to_owned));
             if matches!(state.as_deref(), Some("Slave" | "Uncalibrated")) {
                 heard = Instant::now();
             } else if heard.elapsed() > NO_LEADER {
@@ -287,7 +316,12 @@ async fn clock_auto(config: PathBuf, interface: String) -> Result<(), String> {
 
 fn lab_clock(socket: PathBuf) -> Result<(), String> {
     let mut server = usrvclock::Server::new(socket.clone()).map_err(|e| format!("{}: {e}", socket.display()))?;
-    let overlay = usrvclock::ClockOverlay { clock_id: libc::CLOCK_MONOTONIC as i64, last_sync: 0, shift: 0, freq_scale: 0.0 };
+    let overlay = usrvclock::ClockOverlay {
+        clock_id: libc::CLOCK_MONOTONIC as i64,
+        last_sync: 0,
+        shift: 0,
+        freq_scale: 0.0,
+    };
     println!("lab clock running; other devices are not synchronised with it");
     loop {
         server.send(overlay);
@@ -325,7 +359,10 @@ fn usb_command(action: UsbAction, config: &Path) -> Result<(), String> {
         UsbAction::Stop => gadget(any).stop().map_err(|e| e.to_string()),
         UsbAction::Status => {
             let g = gadget(any);
-            println!("controller: {}", g.controller().as_deref().unwrap_or("none (port not in peripheral mode)"));
+            println!(
+                "controller: {}",
+                g.controller().as_deref().unwrap_or("none (port not in peripheral mode)")
+            );
             println!("sound card: {}", if g.running() { "running" } else { "stopped" });
             println!("computer: {}", g.state().as_deref().unwrap_or("unknown"));
             Ok(())
@@ -416,14 +453,28 @@ impl Daemon {
 
     /// Returns the answer, and whether to restart.
     async fn handle(&self, request: Request) -> (Response, bool) {
-        let fail = |e: String| (Response { error: Some(e), ..Default::default() }, false);
+        let fail = |e: String| {
+            (
+                Response {
+                    error: Some(e),
+                    ..Default::default()
+                },
+                false,
+            )
+        };
         let ok = |restart| (Response::default(), restart);
         let check = |rx: usize| match rx {
             1.. if rx <= self.config.rx_channels => Ok(rx - 1),
             _ => Err(format!("there is no receive channel {rx}")),
         };
         match request {
-            Request::Status {} => (Response { status: Some(self.status()), error: None }, false),
+            Request::Status {} => (
+                Response {
+                    status: Some(self.status()),
+                    error: None,
+                },
+                false,
+            ),
             Request::Subscribe { rx, channel, device } => {
                 // Names become one DNS label of at most 63 bytes.
                 if channel.is_empty() || device.is_empty() || channel.len() + device.len() > 62 || channel.contains('@') {
@@ -470,10 +521,14 @@ async fn run(config: Config, record: Option<PathBuf>) {
     let (tx_start, tx_started) = oneshot::channel();
     // A direction with no channels is left out.
     if rx.channels() > 0 {
-        server.receive_to_external_buffer(buffers(rx, &valid), rx_started, Default::default(), None).await;
+        server
+            .receive_to_external_buffer(buffers(rx, &valid), rx_started, Default::default(), None)
+            .await;
     }
     if tx.channels() > 0 {
-        server.transmit_from_external_buffer(buffers(tx, &valid), tx_started, Default::default(), None).await;
+        server
+            .transmit_from_external_buffer(buffers(tx, &valid), tx_started, Default::default(), None)
+            .await;
     }
     for s in &config.subscriptions {
         server.subscribe(s.rx - 1, &s.channel, &s.device).await;
@@ -506,7 +561,10 @@ async fn run(config: Config, record: Option<PathBuf>) {
             async move {
                 let (answer, answered) = oneshot::channel();
                 let _ = calls.send((request, answer)).await;
-                answered.await.unwrap_or_else(|_| Response { error: Some("stopping".into()), ..Default::default() })
+                answered.await.unwrap_or_else(|_| Response {
+                    error: Some("stopping".into()),
+                    ..Default::default()
+                })
             }
         });
         if let Err(e) = served.await {
@@ -584,7 +642,10 @@ fn start_audio(
             let Some(now) = clock.position() else { continue };
             let mut l = levels.lock().unwrap();
             let fall = |old: &[f64], new: Vec<u32>| -> Vec<f64> {
-                new.iter().enumerate().map(|(i, p)| (*p as f64).max(old.get(i).unwrap_or(&0.0) * LEVEL_DECAY)).collect()
+                new.iter()
+                    .enumerate()
+                    .map(|(i, p)| (*p as f64).max(old.get(i).unwrap_or(&0.0) * LEVEL_DECAY))
+                    .collect()
             };
             l.rx = fall(&l.rx, rx.peaks(now, TX_LEAD));
             l.tx = fall(&l.tx, tx.peaks(now, TX_LEAD));

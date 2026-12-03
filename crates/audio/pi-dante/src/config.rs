@@ -1,6 +1,10 @@
 use pi_dante_control::Mode;
 use serde::Deserialize;
-use std::{collections::BTreeMap, fs, path::{Path, PathBuf}};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+};
 
 /// Most channels each way.
 pub const MAX_CHANNELS: usize = 64;
@@ -98,12 +102,18 @@ impl Config {
     }
 
     pub fn counts(&self) -> Channels {
-        Channels { rx: self.rx_channels, tx: self.tx_channels }
+        Channels {
+            rx: self.rx_channels,
+            tx: self.tx_channels,
+        }
     }
 
     fn check_subscriptions(&self) -> Result<(), String> {
         match self.subscriptions.iter().find(|s| s.rx == 0 || s.rx > self.rx_channels) {
-            Some(s) => Err(format!("subscription uses rx {}, but there are {} receive channels", s.rx, self.rx_channels)),
+            Some(s) => Err(format!(
+                "subscription uses rx {}, but there are {} receive channels",
+                s.rx, self.rx_channels
+            )),
             None => Ok(()),
         }
     }
@@ -212,7 +222,14 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("pi-dante-channels-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let file = dir.join("audio.toml");
-        fs::write(&file, format!("mode = \"loopback\"\nstate_dir = {:?}\n[[subscriptions]]\nrx = 2\nchannel = \"01\"\ndevice = \"x\"", dir)).unwrap();
+        fs::write(
+            &file,
+            format!(
+                "mode = \"loopback\"\nstate_dir = {:?}\n[[subscriptions]]\nrx = 2\nchannel = \"01\"\ndevice = \"x\"",
+                dir
+            ),
+        )
+        .unwrap();
         let c = Config::load(&file).unwrap();
         c.save_channels(Channels { rx: 1, tx: 40 }).unwrap();
         let c = Config::load(&file).unwrap();
@@ -226,7 +243,14 @@ mod tests {
 
     #[test]
     fn rejects_bad_values() {
-        for bad in ["channels = 0", "rx_channels = 65", "mode = \"usb\"\ntx_channels = 28", "latency_ms = 0.1", "typo = 1", "[[subscriptions]]\nrx = 3\nchannel = \"01\"\ndevice = \"x\""] {
+        for bad in [
+            "channels = 0",
+            "rx_channels = 65",
+            "mode = \"usb\"\ntx_channels = 28",
+            "latency_ms = 0.1",
+            "typo = 1",
+            "[[subscriptions]]\nrx = 3\nchannel = \"01\"\ndevice = \"x\"",
+        ] {
             assert!(Config::parse(bad).is_err(), "{bad}");
         }
     }

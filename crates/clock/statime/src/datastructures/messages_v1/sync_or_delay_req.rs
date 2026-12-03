@@ -1,4 +1,10 @@
-use crate::{config::{LeapIndicator, TimePropertiesDS}, datastructures::{common::{GrandmasterPropertiesV1, WireTimestampV1}, WireFormat, WireFormatError}};
+use crate::{
+    config::{LeapIndicator, TimePropertiesDS},
+    datastructures::{
+        common::{GrandmasterPropertiesV1, WireTimestampV1},
+        WireFormat, WireFormatError,
+    },
+};
 
 use super::Header;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,7 +24,7 @@ pub(crate) struct SyncOrDelayReqMessage {
     pub(crate) parent_port_field: u16,
     pub(crate) estimated_master_variance: i16,
     pub(crate) estimated_master_drift: i32,
-    pub(crate) utc_reasonable: bool
+    pub(crate) utc_reasonable: bool,
 }
 impl SyncOrDelayReqMessage {
     pub(crate) fn content_size(&self) -> usize {
@@ -43,12 +49,15 @@ impl SyncOrDelayReqMessage {
         buffer[83] = self.utc_reasonable as u8;
         Ok(())
     }
-    pub(crate) fn deserialize_content(header: Header, buffer: &[u8]) -> Result<Self, WireFormatError> {
+    pub(crate) fn deserialize_content(
+        header: Header,
+        buffer: &[u8],
+    ) -> Result<Self, WireFormatError> {
         match buffer.get(0..84) {
             None => {
                 log::error!("BufferTooShort SyncOrDelayReqMessage");
                 Err(WireFormatError::BufferTooShort)
-            },
+            }
             Some(buf) => Ok(Self {
                 header,
                 origin_timestamp: WireTimestampV1::deserialize(&buf[0..8])?,
@@ -65,7 +74,7 @@ impl SyncOrDelayReqMessage {
                 parent_port_field: u16::from_be_bytes([buf[70], buf[71]]),
                 estimated_master_variance: i16::from_be_bytes([buf[74], buf[75]]),
                 estimated_master_drift: i32::from_be_bytes(buf[76..80].try_into().unwrap()),
-                utc_reasonable: buf[83] > 0
+                utc_reasonable: buf[83] > 0,
             }),
         }
     }
@@ -79,16 +88,15 @@ impl SyncOrDelayReqMessage {
             LeapIndicator::NoLeap
         };
 
-        let current_utc_offset = self
-            .utc_reasonable
-            .then_some(self.current_utc_offset);
+        let current_utc_offset = self.utc_reasonable.then_some(self.current_utc_offset);
 
         TimePropertiesDS {
             current_utc_offset,
             leap_indicator,
-            time_traceable: false, // TODO
+            time_traceable: false,      // TODO
             frequency_traceable: false, // TODO
-            ptp_timescale: [*b"ATOM", *b"GPS\0", *b"NTP\0", *b"HAND"].contains(&self.grandmaster.clock_identifier), // TODO: really???
+            ptp_timescale: [*b"ATOM", *b"GPS\0", *b"NTP\0", *b"HAND"]
+                .contains(&self.grandmaster.clock_identifier), // TODO: really???
             time_source: crate::config::TimeSource::InternalOscillator, // TODO
         }
     }

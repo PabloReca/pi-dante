@@ -3,12 +3,19 @@ use rand::Rng;
 
 use super::{InBmca, MessageV1, Port, PortActionIterator, PortIdentity, Running};
 use crate::{
-    bmc::{bmca::{BestAnnounceMessage, RecommendedState}, foreign_master::MasterAnnouncement},
+    bmc::{
+        bmca::{BestAnnounceMessage, RecommendedState},
+        foreign_master::MasterAnnouncement,
+    },
     config::{AcceptableMasterList, ClockQuality, LeapIndicator, TimePropertiesDS, TimeSource},
     datastructures::{
-        common::{ClockIdentity, TlvType, V2_COMPAT_PRIORITY1, V2_COMPAT_PRIORITY1_PREFERRED, V2_COMPAT_PRIORITY2},
+        common::{
+            ClockIdentity, TlvType, V2_COMPAT_PRIORITY1, V2_COMPAT_PRIORITY1_PREFERRED,
+            V2_COMPAT_PRIORITY2,
+        },
         datasets::{InternalCurrentDS, InternalDefaultDS, InternalParentDS, PathTraceDS},
-        messages::Message, MessageV,
+        messages::Message,
+        MessageV,
     },
     filters::Filter,
     port::{
@@ -146,15 +153,13 @@ impl<A: AcceptableMasterList, C: Clock, F: Filter, R: Rng, S: PtpInstanceStateMu
                 return actions![];
             }
         }
-        if self
-            .bmca
-            .register_sync_v1_message(&message.header, &body)
-        {
+        if self.bmca.register_sync_v1_message(&message.header, &body) {
             // Doing the multiport-same network check after registering the announce message
             // ensures that the message is acceptable wrt the acceptable master list.
             // This ensures that an administrator can block this mechanism via the
             // acceptable master list, making this less of an attack vector.
-            if self.port_identity.clock_identity == ClockIdentity::from_mac_address(message.header.source_uuid)
+            if self.port_identity.clock_identity
+                == ClockIdentity::from_mac_address(message.header.source_uuid)
                 && self.port_identity.port_number > message.header.source_port_id
             {
                 self.multiport_disable = Some(Duration::ZERO);
@@ -258,24 +263,31 @@ impl<A, C: Clock, F: Filter, R: Rng, S: PtpInstanceStateMutex> Port<'_, InBmca, 
                         parent_ds.grandmaster_clock_quality = message.grandmaster_clock_quality;
                         parent_ds.grandmaster_priority_1 = message.grandmaster_priority_1;
                         parent_ds.grandmaster_priority_2 = message.grandmaster_priority_2;
-        
+
                         *time_properties_ds = message.time_properties();
-                    },
+                    }
                     MasterAnnouncement::PTPv1(message) => {
                         current_ds.steps_removed = message.local_steps_removed + 1;
 
-                        parent_ds.parent_port_identity = PortIdentity::from_v1_header(&message.header);
-                        parent_ds.grandmaster_identity = ClockIdentity::from_mac_address(message.grandmaster.clock_uuid);
-                        parent_ds.grandmaster_clock_quality = ClockQuality { // TODO DRY: repeated at least 3 times
+                        parent_ds.parent_port_identity =
+                            PortIdentity::from_v1_header(&message.header);
+                        parent_ds.grandmaster_identity =
+                            ClockIdentity::from_mac_address(message.grandmaster.clock_uuid);
+                        parent_ds.grandmaster_clock_quality = ClockQuality {
+                            // TODO DRY: repeated at least 3 times
                             clock_class: 248, /* TODO: is it possible to fill it??? */
                             clock_accuracy: crate::config::ClockAccuracy::Unknown, /* TODO: is it possible to fill it??? */
-                            offset_scaled_log_variance: message.grandmaster.clock_variance as u16 /* TODO: really? */
+                            offset_scaled_log_variance: message.grandmaster.clock_variance as u16, /* TODO: really? */
                         };
-                        parent_ds.grandmaster_priority_1 = if message.grandmaster.preferred { V2_COMPAT_PRIORITY1_PREFERRED } else { V2_COMPAT_PRIORITY1 };
+                        parent_ds.grandmaster_priority_1 = if message.grandmaster.preferred {
+                            V2_COMPAT_PRIORITY1_PREFERRED
+                        } else {
+                            V2_COMPAT_PRIORITY1
+                        };
                         parent_ds.grandmaster_priority_2 = V2_COMPAT_PRIORITY2;
-        
+
                         *time_properties_ds = message.time_properties();
-                    },
+                    }
                 }
 
                 if let Err(error) = self.clock.set_properties(time_properties_ds) {
@@ -291,10 +303,10 @@ impl<A, C: Clock, F: Filter, R: Rng, S: PtpInstanceStateMutex> Port<'_, InBmca, 
             match announce_message {
                 MasterAnnouncement::PTPv2(message) => {
                     *time_properties_ds = message.time_properties();
-                },
+                }
                 MasterAnnouncement::PTPv1(message) => {
                     *time_properties_ds = message.time_properties();
-                },
+                }
             }
         }
     }
@@ -313,7 +325,9 @@ impl<A, C: Clock, F: Filter, R: Rng, S: PtpInstanceStateMutex> Port<'_, InBmca, 
 
                 let remote_master = match announce_message {
                     MasterAnnouncement::PTPv2(message) => message.header.source_port_identity,
-                    MasterAnnouncement::PTPv1(message) => PortIdentity::from_v1_header(&message.header),
+                    MasterAnnouncement::PTPv1(message) => {
+                        PortIdentity::from_v1_header(&message.header)
+                    }
                 };
 
                 let update_state = match &self.port_state {
@@ -333,8 +347,10 @@ impl<A, C: Clock, F: Filter, R: Rng, S: PtpInstanceStateMutex> Port<'_, InBmca, 
                     };
                     self.lifecycle.pending_action = actions![reset_announce, reset_delay];
 
-                    let key = hex::encode(self.port_identity.clock_identity.0) + &hex::encode(self.port_identity.port_number.to_be_bytes());
-                    let master_str = hex::encode(remote_master.clock_identity.0) + &hex::encode(remote_master.port_number.to_be_bytes());
+                    let key = hex::encode(self.port_identity.clock_identity.0)
+                        + &hex::encode(self.port_identity.port_number.to_be_bytes());
+                    let master_str = hex::encode(remote_master.clock_identity.0)
+                        + &hex::encode(remote_master.port_number.to_be_bytes());
                     let tmp_file_name = std::format!("/tmp/.clock-stats.{key}.tmp");
                     let _ = std::fs::write(&tmp_file_name, master_str);
                     let _ = std::fs::rename(tmp_file_name, std::format!("/tmp/clock-stats.{key}"));

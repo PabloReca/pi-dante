@@ -36,7 +36,10 @@ type Result<T> = std::result::Result<T, Error>;
 fn check(code: i64, what: &str) -> Result<i64> {
     if code < 0 {
         let msg = unsafe { CStr::from_ptr(snd_strerror(code as i32)) };
-        return Err(Error { code: code as i32, text: format!("{what}: {}", msg.to_string_lossy()) });
+        return Err(Error {
+            code: code as i32,
+            text: format!("{what}: {}", msg.to_string_lossy()),
+        });
     }
     Ok(code)
 }
@@ -44,7 +47,10 @@ fn check(code: i64, what: &str) -> Result<i64> {
 impl Pcm {
     /// Open interleaved S32_LE. `buffer` and `period` are in frames.
     pub fn open(device: &str, capture: bool, channels: usize, rate: u32, period: usize, buffer: usize) -> Result<Self> {
-        let name = CString::new(device).map_err(|e| Error { code: -libc::EINVAL, text: e.to_string() })?;
+        let name = CString::new(device).map_err(|e| Error {
+            code: -libc::EINVAL,
+            text: e.to_string(),
+        })?;
         let stream = if capture { SND_PCM_STREAM_CAPTURE } else { SND_PCM_STREAM_PLAYBACK };
         let mut handle = std::ptr::null_mut();
         unsafe {
@@ -72,7 +78,10 @@ impl Pcm {
         check(snd_pcm_hw_params_set_channels(h, hw, self.channels as u32) as i64, "channels")?;
         check(snd_pcm_hw_params_set_rate(h, hw, rate, 0) as i64, "rate")?;
         let mut p = period as snd_pcm_uframes_t;
-        check(snd_pcm_hw_params_set_period_size_near(h, hw, &mut p, std::ptr::null_mut()) as i64, "period")?;
+        check(
+            snd_pcm_hw_params_set_period_size_near(h, hw, &mut p, std::ptr::null_mut()) as i64,
+            "period",
+        )?;
         let mut b = buffer as snd_pcm_uframes_t;
         check(snd_pcm_hw_params_set_buffer_size_near(h, hw, &mut b) as i64, "buffer")?;
         check(snd_pcm_hw_params(h, hw) as i64, "apply hw params")?;
@@ -84,7 +93,10 @@ impl Pcm {
         check(snd_pcm_sw_params_current(h, sw) as i64, "sw current")?;
         check(snd_pcm_sw_params_set_avail_min(h, sw, period as snd_pcm_uframes_t) as i64, "avail min")?;
         let threshold = if capture { 1 } else { buffer - period };
-        check(snd_pcm_sw_params_set_start_threshold(h, sw, threshold as snd_pcm_uframes_t) as i64, "start threshold")?;
+        check(
+            snd_pcm_sw_params_set_start_threshold(h, sw, threshold as snd_pcm_uframes_t) as i64,
+            "start threshold",
+        )?;
         check(snd_pcm_sw_params(h, sw) as i64, "apply sw params")?;
         Ok(())
     }

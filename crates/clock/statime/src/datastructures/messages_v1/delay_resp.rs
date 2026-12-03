@@ -1,7 +1,4 @@
-use crate::datastructures::{
-    common::WireTimestampV1,
-    WireFormat, WireFormatError,
-};
+use crate::datastructures::{common::WireTimestampV1, WireFormat, WireFormatError};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DelayRespMessage {
     pub(crate) receive_timestamp: WireTimestampV1,

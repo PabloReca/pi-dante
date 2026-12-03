@@ -5,7 +5,6 @@ pub(crate) const V2_COMPAT_PRIORITY1: u8 = 128;
 pub(crate) const V2_COMPAT_PRIORITY1_PREFERRED: u8 = 64;
 pub(crate) const V2_COMPAT_PRIORITY2: u8 = 128;
 
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, PartialOrd, Ord)]
 pub(crate) struct GrandmasterPropertiesV1 {
     pub(crate) communication_technology: u8,
@@ -16,7 +15,7 @@ pub(crate) struct GrandmasterPropertiesV1 {
     pub(crate) clock_identifier: [u8; 4],
     pub(crate) clock_variance: i16,
     pub(crate) preferred: bool,
-    pub(crate) is_boundary_clock: bool
+    pub(crate) is_boundary_clock: bool,
 }
 
 impl WireFormat for GrandmasterPropertiesV1 {
@@ -55,8 +54,8 @@ impl WireFormat for GrandmasterPropertiesV1 {
                 clock_identifier: buf[16..20].try_into().unwrap(),
                 clock_variance: i16::from_be_bytes(buf[22..24].try_into().unwrap()),
                 preferred: buf[25] > 0,
-                is_boundary_clock: buf[27] > 0
-            })
+                is_boundary_clock: buf[27] > 0,
+            }),
         }
     }
 }

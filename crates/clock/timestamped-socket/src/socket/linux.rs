@@ -121,8 +121,9 @@ pub(super) fn configure_timestamping(
     }
 
     let options = match mode {
-        InterfaceTimestampMode::HardwareAll |
-        InterfaceTimestampMode::HardwarePTPv2All | InterfaceTimestampMode::HardwarePTPv1All => {
+        InterfaceTimestampMode::HardwareAll
+        | InterfaceTimestampMode::HardwarePTPv2All
+        | InterfaceTimestampMode::HardwarePTPv1All => {
             libc::SOF_TIMESTAMPING_RAW_HARDWARE
                 | libc::SOF_TIMESTAMPING_TX_SOFTWARE
                 | libc::SOF_TIMESTAMPING_RX_HARDWARE
@@ -133,8 +134,9 @@ pub(super) fn configure_timestamping(
                     .map(|_| SOF_TIMESTAMPING_BIND_PHC)
                     .unwrap_or_default()
         }
-        InterfaceTimestampMode::HardwareRecv |
-        InterfaceTimestampMode::HardwarePTPv2Recv | InterfaceTimestampMode::HardwarePTPv1Recv => {
+        InterfaceTimestampMode::HardwareRecv
+        | InterfaceTimestampMode::HardwarePTPv2Recv
+        | InterfaceTimestampMode::HardwarePTPv1Recv => {
             libc::SOF_TIMESTAMPING_RAW_HARDWARE
                 | libc::SOF_TIMESTAMPING_RX_HARDWARE
                 | bind_phc
@@ -157,27 +159,32 @@ pub(super) fn configure_timestamping(
     socket.so_timestamping(options, bind_phc.unwrap_or_default())
 }
 
-
 #[derive(Clone, Copy)]
 enum NetworkLayer {
     L4,
-    L2
+    L2,
 }
-fn driver_enable_timestamping(interface: InterfaceName, socket: &RawSocket, layer: NetworkLayer, timestamping: InterfaceTimestampMode) -> std::io::Result<()> {
+fn driver_enable_timestamping(
+    interface: InterfaceName,
+    socket: &RawSocket,
+    layer: NetworkLayer,
+    timestamping: InterfaceTimestampMode,
+) -> std::io::Result<()> {
     match timestamping {
         InterfaceTimestampMode::HardwareAll | InterfaceTimestampMode::HardwareRecv => {
             socket.driver_enable_hardware_timestamping(interface, libc::HWTSTAMP_FILTER_ALL as _)
         }
-        InterfaceTimestampMode::HardwarePTPv2All | InterfaceTimestampMode::HardwarePTPv2Recv => socket
-            .driver_enable_hardware_timestamping(
+        InterfaceTimestampMode::HardwarePTPv2All | InterfaceTimestampMode::HardwarePTPv2Recv => {
+            socket.driver_enable_hardware_timestamping(
                 interface,
                 match layer {
                     NetworkLayer::L4 => libc::HWTSTAMP_FILTER_PTP_V2_L4_EVENT,
                     NetworkLayer::L2 => libc::HWTSTAMP_FILTER_PTP_V2_L2_EVENT,
                 } as _,
-            ),
-        InterfaceTimestampMode::HardwarePTPv1All | InterfaceTimestampMode::HardwarePTPv1Recv => socket
-            .driver_enable_hardware_timestamping(
+            )
+        }
+        InterfaceTimestampMode::HardwarePTPv1All | InterfaceTimestampMode::HardwarePTPv1Recv => {
+            socket.driver_enable_hardware_timestamping(
                 interface,
                 match layer {
                     NetworkLayer::L4 => libc::HWTSTAMP_FILTER_PTP_V1_L4_EVENT,
@@ -188,12 +195,11 @@ fn driver_enable_timestamping(interface: InterfaceName, socket: &RawSocket, laye
                     */
                     NetworkLayer::L2 => libc::HWTSTAMP_FILTER_ALL,
                 } as _,
-            ),
+            )
+        }
         InterfaceTimestampMode::None
         | InterfaceTimestampMode::SoftwareAll
-        | InterfaceTimestampMode::SoftwareRecv => {
-            Ok(())
-        }
+        | InterfaceTimestampMode::SoftwareRecv => Ok(()),
     }
 }
 

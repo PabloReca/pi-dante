@@ -13,7 +13,11 @@ pub struct Clock {
 impl Clock {
     /// Must be called inside the Tokio runtime.
     pub fn new(server: &DeviceServer, start: Arc<OnceLock<usize>>) -> Self {
-        let mut c = Self { receiver: server.get_realtime_clock_receiver(), media: MediaClock::new(false), start };
+        let mut c = Self {
+            receiver: server.get_realtime_clock_receiver(),
+            media: MediaClock::new(false),
+            start,
+        };
         c.refresh();
         c
     }

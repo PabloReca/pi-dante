@@ -27,7 +27,10 @@ pub struct Timestamp {
 
 impl Timestamp {
     pub fn from_ns(ns: u64) -> Self {
-        Self { seconds: (ns / 1_000_000_000) as u32, nanos: (ns % 1_000_000_000) as u32 }
+        Self {
+            seconds: (ns / 1_000_000_000) as u32,
+            nanos: (ns % 1_000_000_000) as u32,
+        }
     }
 
     fn put(&self, b: &mut [u8]) {
@@ -152,11 +155,16 @@ mod tests {
     #[test]
     fn messages_parse_back() {
         let t = Timestamp::from_ns(7_000_000_009);
-        for (m, control) in [
-            (sync(ME, 5, t).to_vec(), SYNC),
-            (follow_up(ME, 5, 5, t).to_vec(), FOLLOW_UP),
-        ] {
-            assert_eq!(parse(&m), Some(Header { control, mac: ME, port: 1, sequence: 5 }));
+        for (m, control) in [(sync(ME, 5, t).to_vec(), SYNC), (follow_up(ME, 5, 5, t).to_vec(), FOLLOW_UP)] {
+            assert_eq!(
+                parse(&m),
+                Some(Header {
+                    control,
+                    mac: ME,
+                    port: 1,
+                    sequence: 5
+                })
+            );
         }
     }
 
@@ -165,7 +173,12 @@ mod tests {
         let t = Timestamp::from_ns(7_000_000_009);
         let f = follow_up(ME, 9, 300, t);
         assert_eq!(f[42..52], [1, 44, 0, 0, 0, 7, 0, 0, 0, 9]);
-        let req = Header { control: DELAY_REQ, mac: [9; 6], port: 2, sequence: 0x0304 };
+        let req = Header {
+            control: DELAY_REQ,
+            mac: [9; 6],
+            port: 2,
+            sequence: 0x0304,
+        };
         let r = delay_resp(ME, 1, &req, t);
         assert_eq!(r[40..48], [0, 0, 0, 7, 0, 0, 0, 9]);
         assert_eq!(r[50..60], [9, 9, 9, 9, 9, 9, 0, 2, 3, 4]);

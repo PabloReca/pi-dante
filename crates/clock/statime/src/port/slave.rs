@@ -6,12 +6,18 @@ use super::{
 };
 use crate::{
     config::{DelayMechanism, ProtocolVersion},
-    datastructures::{messages::{
-        DelayRespMessage, FollowUpMessage, Header, Message, PDelayRespFollowUpMessage,
-        PDelayRespMessage, SyncMessage,
-    }, messages_v1},
+    datastructures::{
+        messages::{
+            DelayRespMessage, FollowUpMessage, Header, Message, PDelayRespFollowUpMessage,
+            PDelayRespMessage, SyncMessage,
+        },
+        messages_v1,
+    },
     filters::Filter,
-    port::{actions::TimestampContextInner, state::SyncState, MessageV1, PortAction, PortIdentity, TimestampContext},
+    port::{
+        actions::TimestampContextInner, state::SyncState, MessageV1, PortAction, PortIdentity,
+        TimestampContext,
+    },
     ptp_instance::PtpInstanceStateMutex,
     time::{Duration, Interval, Time},
     Clock,
@@ -373,7 +379,11 @@ impl<A, C: Clock, F: Filter, R, S> Port<'_, Running, A, R, C, F, S> {
         match self.port_state {
             PortState::Slave(ref mut state) => {
                 log::debug!("Received DelayResp v1");
-                if self.port_identity != PortIdentity::from_v1_fields(message.requesting_source_uuid, message.requesting_source_port_id)
+                if self.port_identity
+                    != PortIdentity::from_v1_fields(
+                        message.requesting_source_uuid,
+                        message.requesting_source_port_id,
+                    )
                     || state.remote_master != PortIdentity::from_v1_header(&header)
                 {
                     return actions![];
@@ -394,9 +404,7 @@ impl<A, C: Clock, F: Filter, R, S> Port<'_, Running, A, R, C, F, S> {
                         ref mut recv_time,
                         ..
                     } if id == message.requesting_source_sequence_id => {
-                        *recv_time = Some(
-                            Time::from(message.receive_timestamp),
-                        );
+                        *recv_time = Some(Time::from(message.receive_timestamp));
                         self.handle_time_measurement()
                     }
                     _ => {
@@ -625,7 +633,7 @@ impl<A, C: Clock, F: Filter, R: Rng, S: PtpInstanceStateMutex> Port<'_, Running,
         &mut self,
         log_min_pdelay_req_interval: Interval,
     ) -> PortActionIterator {
-        if self.config.protocol_version==ProtocolVersion::PTPv1 {
+        if self.config.protocol_version == ProtocolVersion::PTPv1 {
             return actions![];
         }
         let pdelay_id = self.pdelay_seq_ids.generate();
@@ -696,7 +704,10 @@ impl<A, C: Clock, F: Filter, R: Rng, S: PtpInstanceStateMutex> Port<'_, Running,
                         delay_req.serialize(&mut self.packet_buffer)
                     }
                     ProtocolVersion::PTPv1 => {
-                        if self.instance_state.with_ref(|state| state.parent_ds.grandmaster_v1.is_none() ) {
+                        if self
+                            .instance_state
+                            .with_ref(|state| state.parent_ds.grandmaster_v1.is_none())
+                        {
                             log::warn!("grandmaster unknown");
                             Ok(0)
                         } else {
@@ -740,9 +751,7 @@ impl<A, C: Clock, F: Filter, R: Rng, S: PtpInstanceStateMutex> Port<'_, Running,
                         }
                     ]
                 } else {
-                    actions![
-                        PortAction::ResetDelayRequestTimer { duration }
-                    ]
+                    actions![PortAction::ResetDelayRequestTimer { duration }]
                 }
             }
             _ => actions![],

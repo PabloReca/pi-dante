@@ -25,7 +25,7 @@ impl LinuxClock {
     pub fn from_clockid(clockid: libc::clockid_t) -> Self {
         Self {
             clock: UnixClock::from_clockid(clockid),
-            is_tai: clockid == libc::CLOCK_TAI
+            is_tai: clockid == libc::CLOCK_TAI,
         }
     }
 
@@ -206,9 +206,7 @@ impl<T: PortTimestampToTime + Clock, E: ClockOverlayExporter + core::fmt::Debug>
     }
 }
 
-impl<T: PortTimestampToTime + Clock> PortTimestampToTime
-    for SharedClock<T>
-{
+impl<T: PortTimestampToTime + Clock> PortTimestampToTime for SharedClock<T> {
     fn port_timestamp_to_time(&self, ts: timestamped_socket::socket::Timestamp) -> Time {
         self.0.lock().unwrap().port_timestamp_to_time(ts)
     }

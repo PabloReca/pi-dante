@@ -61,9 +61,9 @@ impl DeviceToNet {
 
         // Where the last captured frame would land if everything were written now.
         let behind = queued as f64 + c.resampler.pending();
-        let mut pos = c.position.unwrap_or_else(|| {
-            now.wrapping_add(target).wrapping_sub(produced + behind as usize)
-        });
+        let mut pos = c
+            .position
+            .unwrap_or_else(|| now.wrapping_add(target).wrapping_sub(produced + behind as usize));
         let mut error = signed_diff(pos.wrapping_add(produced), now) + behind - target as f64;
         if error.abs() > c.config.resync_threshold as f64 {
             pos = now.wrapping_add(target).wrapping_sub(produced + behind as usize);
@@ -164,11 +164,19 @@ mod tests {
 
     /// Wake-up delay: mostly small, sometimes 2 ms.
     fn jitter(rng: &mut Rng) -> f64 {
-        if rng.next() < 0.01 { rng.next() * 0.002 } else { rng.next() * 0.0002 }
+        if rng.next() < 0.01 {
+            rng.next() * 0.002
+        } else {
+            rng.next() * 0.0002
+        }
     }
 
     fn config() -> Config {
-        Config { sample_rate: 48000, target: 480, resync_threshold: 960 }
+        Config {
+            sample_rate: 48000,
+            target: 480,
+            resync_threshold: 960,
+        }
     }
 
     fn now_at(t: f64) -> usize {
@@ -216,7 +224,13 @@ mod tests {
     fn net_to_device(ppm: f64, seconds: f64) -> (f64, u64, f64) {
         let dev = FS * (1.0 + ppm * 1e-6);
         let ring = MediaRing::new(1, 65536);
-        let mut b = NetToDevice::new(1, Config { target: 240 + 3 * PERIOD, ..config() });
+        let mut b = NetToDevice::new(
+            1,
+            Config {
+                target: 240 + 3 * PERIOD,
+                ..config()
+            },
+        );
         let mut rng = Rng(362436069);
         let hz = 997.0;
         let mut written = EPOCH.wrapping_sub(2000);

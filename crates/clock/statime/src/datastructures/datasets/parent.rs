@@ -1,5 +1,7 @@
 use super::InternalDefaultDS;
-use crate::datastructures::common::{ClockIdentity, ClockQuality, GrandmasterPropertiesV1, PortIdentity};
+use crate::datastructures::common::{
+    ClockIdentity, ClockQuality, GrandmasterPropertiesV1, PortIdentity,
+};
 
 // TODO: Discuss moving this (and TimePropertiesDS, ...) to slave?
 #[derive(Clone, Debug, Eq, PartialEq)]

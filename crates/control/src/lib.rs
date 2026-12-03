@@ -28,12 +28,23 @@ pub enum Mode {
 pub enum Request {
     Status {},
     /// `rx` starts at 1.
-    Subscribe { rx: usize, channel: String, device: String },
-    Unsubscribe { rx: usize },
+    Subscribe {
+        rx: usize,
+        channel: String,
+        device: String,
+    },
+    Unsubscribe {
+        rx: usize,
+    },
     /// Takes effect by restarting the audio service.
-    SetMode { mode: Mode },
+    SetMode {
+        mode: Mode,
+    },
     /// Receive and transmit channels, 0 to 64 each. Takes effect by restarting.
-    SetChannels { rx: usize, tx: usize },
+    SetChannels {
+        rx: usize,
+        tx: usize,
+    },
     Restart {},
 }
 
@@ -119,7 +130,9 @@ fn invalid(e: impl ToString) -> io::Error {
 }
 
 async fn timed<T>(f: impl Future<Output = io::Result<T>>) -> io::Result<T> {
-    tokio::time::timeout(TIMEOUT, f).await.map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?
+    tokio::time::timeout(TIMEOUT, f)
+        .await
+        .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?
 }
 
 pub async fn call(path: &Path, request: &Request) -> io::Result<Response> {
@@ -166,7 +179,10 @@ where
                 BufReader::new(read.take(MAX_MESSAGE)).read_line(&mut line).await?;
                 let response = match serde_json::from_str(&line) {
                     Ok(request) => handler(request).await,
-                    Err(e) => Response { error: Some(e.to_string()), ..Default::default() },
+                    Err(e) => Response {
+                        error: Some(e.to_string()),
+                        ..Default::default()
+                    },
                 };
                 write.write_all(&serde_json::to_vec(&response)?).await
             })
@@ -188,10 +204,20 @@ mod tests {
         let path = socket("rt");
         let p = path.clone();
         tokio::spawn(async move {
-            serve(&p, |r| async move { Response { error: Some(format!("{r:?}")), ..Default::default() } }).await
+            serve(&p, |r| async move {
+                Response {
+                    error: Some(format!("{r:?}")),
+                    ..Default::default()
+                }
+            })
+            .await
         });
         tokio::time::sleep(Duration::from_millis(100)).await;
-        let req = Request::Subscribe { rx: 1, channel: "01".into(), device: "x".into() };
+        let req = Request::Subscribe {
+            rx: 1,
+            channel: "01".into(),
+            device: "x".into(),
+        };
         assert_eq!(call(&path, &req).await.unwrap().error.unwrap(), format!("{req:?}"));
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o660);
         std::fs::remove_file(path).unwrap();

@@ -1,6 +1,10 @@
 //! USB Audio Class 2 gadget: makes the Pi look like a sound card to a computer.
 
-use std::{fs, io, os::unix::fs::symlink, path::{Path, PathBuf}};
+use std::{
+    fs, io,
+    os::unix::fs::symlink,
+    path::{Path, PathBuf},
+};
 
 const BEGIN: &str = "# pi-dante usb begin";
 const END: &str = "# pi-dante usb end";
@@ -15,7 +19,9 @@ pub fn enable_boot(text: &str) -> String {
 
 /// Remove it again, leaving everything else untouched.
 pub fn disable_boot(text: &str) -> String {
-    let (Some(a), Some(b)) = (text.find(BEGIN), text.find(END)) else { return text.to_owned() };
+    let (Some(a), Some(b)) = (text.find(BEGIN), text.find(END)) else {
+        return text.to_owned();
+    };
     if b < a {
         return text.to_owned();
     }
@@ -34,7 +40,11 @@ pub struct Gadget {
 impl Gadget {
     /// `rx` network channels go to the computer, `tx` network channels come from it.
     pub fn new(sys: impl Into<PathBuf>, rx: usize, tx: usize) -> Self {
-        Self { sys: sys.into(), playback: rx, capture: tx }
+        Self {
+            sys: sys.into(),
+            playback: rx,
+            capture: tx,
+        }
     }
 
     fn dir(&self) -> PathBuf {
@@ -43,13 +53,21 @@ impl Gadget {
 
     /// Name of the USB controller, when the port is in peripheral mode.
     pub fn controller(&self) -> Option<String> {
-        fs::read_dir(self.sys.join("class/udc")).ok()?.flatten().next()?.file_name().into_string().ok()
+        fs::read_dir(self.sys.join("class/udc"))
+            .ok()?
+            .flatten()
+            .next()?
+            .file_name()
+            .into_string()
+            .ok()
     }
 
     /// "configured" when a computer is connected.
     pub fn state(&self) -> Option<String> {
         let udc = self.controller()?;
-        fs::read_to_string(self.sys.join("class/udc").join(udc).join("state")).ok().map(|s| s.trim().to_owned())
+        fs::read_to_string(self.sys.join("class/udc").join(udc).join("state"))
+            .ok()
+            .map(|s| s.trim().to_owned())
     }
 
     pub fn running(&self) -> bool {
@@ -57,7 +75,9 @@ impl Gadget {
     }
 
     pub fn start(&self, serial: &str) -> Result<(), String> {
-        let udc = self.controller().ok_or("the USB port is not in peripheral mode: run 'pi-dante usb enable' and reboot")?;
+        let udc = self
+            .controller()
+            .ok_or("the USB port is not in peripheral mode: run 'pi-dante usb enable' and reboot")?;
         if self.running() {
             return Ok(());
         }
@@ -69,7 +89,9 @@ impl Gadget {
 
     fn build(&self, serial: &str, udc: &str) -> io::Result<()> {
         let g = self.dir();
-        let put = |path: &str, value: &str| -> io::Result<()> { fs::write(g.join(path), value).map_err(|e| io::Error::new(e.kind(), format!("{path}: {e}"))) };
+        let put = |path: &str, value: &str| -> io::Result<()> {
+            fs::write(g.join(path), value).map_err(|e| io::Error::new(e.kind(), format!("{path}: {e}")))
+        };
         for d in ["", "strings/0x409", "functions/uac2.usb0", "configs/c.1", "configs/c.1/strings/0x409"] {
             fs::create_dir_all(g.join(d))?;
         }
@@ -179,7 +201,10 @@ mod tests {
         fs::create_dir_all(d.join("class/udc/1000480000.usb")).unwrap();
         g.start("123").unwrap();
         let read = |p: &str| fs::read_to_string(g.dir().join(p)).unwrap();
-        assert_eq!((read("functions/uac2.usb0/p_chmask"), read("functions/uac2.usb0/c_chmask"), read("UDC")), ("7".into(), "0".into(), "1000480000.usb".into()));
+        assert_eq!(
+            (read("functions/uac2.usb0/p_chmask"), read("functions/uac2.usb0/c_chmask"), read("UDC")),
+            ("7".into(), "0".into(), "1000480000.usb".into())
+        );
         assert_eq!(read("functions/uac2.usb0/if_ctrl_name"), "pi-dante");
         assert!(g.running() && g.dir().join("configs/c.1/uac2.usb0").is_symlink());
         g.start("123").unwrap();

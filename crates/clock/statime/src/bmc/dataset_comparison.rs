@@ -3,9 +3,13 @@
 use core::cmp::Ordering;
 
 use crate::datastructures::{
-    common::{ClockIdentity, ClockQuality, PortIdentity, V2_COMPAT_PRIORITY1, V2_COMPAT_PRIORITY1_PREFERRED, V2_COMPAT_PRIORITY2},
+    common::{
+        ClockIdentity, ClockQuality, PortIdentity, V2_COMPAT_PRIORITY1,
+        V2_COMPAT_PRIORITY1_PREFERRED, V2_COMPAT_PRIORITY2,
+    },
     datasets::InternalDefaultDS,
-    messages::AnnounceMessage, messages_v1,
+    messages::AnnounceMessage,
+    messages_v1,
 };
 
 use super::foreign_master::MasterAnnouncement;
@@ -44,15 +48,22 @@ impl ComparisonDataset {
         }
     }
 
-    pub(crate) fn from_sync_v1_message(message: &messages_v1::SyncMessage, port_receiver_identity: &PortIdentity) -> Self {
+    pub(crate) fn from_sync_v1_message(
+        message: &messages_v1::SyncMessage,
+        port_receiver_identity: &PortIdentity,
+    ) -> Self {
         // TODO: DRY handle_announce_from_v1_sync
         Self {
-            gm_priority_1: if message.grandmaster.preferred { V2_COMPAT_PRIORITY1_PREFERRED } else { V2_COMPAT_PRIORITY1 },
+            gm_priority_1: if message.grandmaster.preferred {
+                V2_COMPAT_PRIORITY1_PREFERRED
+            } else {
+                V2_COMPAT_PRIORITY1
+            },
             gm_identity: ClockIdentity::from_mac_address(message.grandmaster.clock_uuid),
             gm_clock_quality: ClockQuality {
                 clock_class: 248, /* TODO: is it possible to fill it??? */
                 clock_accuracy: crate::config::ClockAccuracy::Unknown, /* TODO: is it possible to fill it??? */
-                offset_scaled_log_variance: message.grandmaster.clock_variance as u16 /* FIXME */
+                offset_scaled_log_variance: message.grandmaster.clock_variance as u16, /* FIXME */
             },
             gm_priority_2: V2_COMPAT_PRIORITY2,
             steps_removed: message.local_steps_removed,
@@ -61,10 +72,17 @@ impl ComparisonDataset {
         }
     }
 
-    pub(crate) fn from_master_announcement(announcement: &MasterAnnouncement, port_receiver_identity: &PortIdentity) -> Self {
+    pub(crate) fn from_master_announcement(
+        announcement: &MasterAnnouncement,
+        port_receiver_identity: &PortIdentity,
+    ) -> Self {
         match announcement {
-            MasterAnnouncement::PTPv2(message) => Self::from_announce_message(message, port_receiver_identity),
-            MasterAnnouncement::PTPv1(message) => Self::from_sync_v1_message(message, port_receiver_identity),
+            MasterAnnouncement::PTPv2(message) => {
+                Self::from_announce_message(message, port_receiver_identity)
+            }
+            MasterAnnouncement::PTPv1(message) => {
+                Self::from_sync_v1_message(message, port_receiver_identity)
+            }
         }
     }
 
@@ -101,8 +119,16 @@ impl ComparisonDataset {
         let ordering = (self.gm_priority_1.cmp(&other.gm_priority_1))
             .then_with(|| self_quality.clock_class.cmp(&other_quality.clock_class))
             // The spec assumes numerical ordering (which is the reverse of the semantic ordering)
-            .then_with(|| self_quality.clock_accuracy.cmp_numeric(&other_quality.clock_accuracy))
-            .then_with(|| self_quality.offset_scaled_log_variance.cmp(&other_quality.offset_scaled_log_variance))
+            .then_with(|| {
+                self_quality
+                    .clock_accuracy
+                    .cmp_numeric(&other_quality.clock_accuracy)
+            })
+            .then_with(|| {
+                self_quality
+                    .offset_scaled_log_variance
+                    .cmp(&other_quality.offset_scaled_log_variance)
+            })
             .then_with(|| self.gm_priority_2.cmp(&other.gm_priority_2))
             .then_with(|| self.gm_identity.cmp(&other.gm_identity));
 

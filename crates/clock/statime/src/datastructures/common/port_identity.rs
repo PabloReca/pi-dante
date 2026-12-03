@@ -30,7 +30,7 @@ impl PortIdentity {
     pub fn from_v1_fields(uuid: [u8; 6], port: u16) -> Self {
         Self {
             clock_identity: ClockIdentity::from_mac_address(uuid),
-            port_number: port
+            port_number: port,
         }
     }
     pub fn from_v1_header(header: &messages_v1::Header) -> Self {

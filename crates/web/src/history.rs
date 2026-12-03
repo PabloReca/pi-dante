@@ -30,7 +30,11 @@ pub struct Point {
 impl Point {
     pub fn new(t: u64, system: &System, audio: Option<&AudioStatus>, clock: Option<&Value>) -> Self {
         // The interface that carries the audio: the busiest one that is up.
-        let net = system.network.iter().filter(|n| n.up).max_by(|a, b| (a.rx_bps + a.tx_bps).total_cmp(&(b.rx_bps + b.tx_bps)));
+        let net = system
+            .network
+            .iter()
+            .filter(|n| n.up)
+            .max_by(|a, b| (a.rx_bps + a.tx_bps).total_cmp(&(b.rx_bps + b.tx_bps)));
         // The clock service reports nanoseconds scaled by 2^32, and only while following.
         let following = clock.is_some_and(|c| c["port_state"] == "Slave");
         let ns = |key: &str| clock.filter(|_| following).and_then(|c| c[key].as_f64()).map(|v| v / 4294967296.0);
@@ -107,7 +111,11 @@ mod tests {
     use super::*;
 
     fn at(t: u64) -> Point {
-        Point { t, cores: vec![t as f64, 1.0], ..Default::default() }
+        Point {
+            t,
+            cores: vec![t as f64, 1.0],
+            ..Default::default()
+        }
     }
 
     #[test]

@@ -216,7 +216,7 @@ impl Service {
 			header
 		});
 
-		if self.port==0 {
+		if self.port == 0 {
 			for addr in self.ip_addresses.iter() {
 				response.add_answer({
 					let mut record = DnsRecord::new();
@@ -239,7 +239,7 @@ impl Service {
 				});
 			}
 			if let Some((name, data)) = self.additional_txt.as_ref() {
-				response.add_additional( {
+				response.add_additional({
 					let mut record = DnsRecord::new();
 
 					record

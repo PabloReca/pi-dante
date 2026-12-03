@@ -18,7 +18,11 @@ use include_dir::{include_dir, Dir};
 use pi_dante_control::{call, read_clock, Request};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{path::PathBuf, sync::Arc, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
+use std::{
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
 use tokio::sync::Mutex;
 
 static UI: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/ui/dist");
@@ -57,7 +61,10 @@ fn routes(app: Arc<App>) -> Router {
     Router::new()
         .route("/api/state", get(state))
         .route("/api/history", get(history))
-        .route("/api/control", post(control).route_layer(middleware::from_fn_with_state(app.clone(), require_login)))
+        .route(
+            "/api/control",
+            post(control).route_layer(middleware::from_fn_with_state(app.clone(), require_login)),
+        )
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
         .fallback(get(ui))
@@ -132,7 +139,12 @@ async fn state(State(app): Shared, headers: HeaderMap) -> Json<Value> {
 
 /// `?since=<unix seconds>` returns only newer points.
 async fn history(State(app): Shared, uri: Uri) -> Json<Value> {
-    let since = uri.query().unwrap_or("").split('&').find_map(|kv| kv.strip_prefix("since=")?.parse().ok()).unwrap_or(0);
+    let since = uri
+        .query()
+        .unwrap_or("")
+        .split('&')
+        .find_map(|kv| kv.strip_prefix("since=")?.parse().ok())
+        .unwrap_or(0);
     Json(app.history.lock().unwrap().columns(since))
 }
 
@@ -182,7 +194,10 @@ struct Credentials {
 }
 
 fn cookie(value: &str, max_age: u32) -> [(header::HeaderName, String); 1] {
-    [(header::SET_COOKIE, format!("{COOKIE}={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}"))]
+    [(
+        header::SET_COOKIE,
+        format!("{COOKIE}={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}"),
+    )]
 }
 
 async fn login(State(app): Shared, Json(c): Json<Credentials>) -> Response {
@@ -206,7 +221,9 @@ async fn logout(State(app): Shared, headers: HeaderMap) -> Response {
 async fn ui(uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
     let path = if path.is_empty() { "index.html" } else { path };
-    let Some(file) = UI.get_file(path) else { return error(StatusCode::NOT_FOUND, "not found") };
+    let Some(file) = UI.get_file(path) else {
+        return error(StatusCode::NOT_FOUND, "not found");
+    };
     let kind = match path.rsplit('.').next() {
         Some("html") => "text/html; charset=utf-8",
         Some("js") => "text/javascript; charset=utf-8",
@@ -214,8 +231,16 @@ async fn ui(uri: Uri) -> Response {
         Some("svg") => "image/svg+xml",
         _ => "application/octet-stream",
     };
-    let cache = if path.starts_with("assets/") { "public, max-age=31536000, immutable" } else { "no-cache" };
-    ([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, cache)], Body::from(file.contents())).into_response()
+    let cache = if path.starts_with("assets/") {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    };
+    (
+        [(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, cache)],
+        Body::from(file.contents()),
+    )
+        .into_response()
 }
 
 pub async fn serve(listen: &str, options: Options) -> std::io::Result<()> {
@@ -245,7 +270,12 @@ mod tests {
             std::fs::write(&f, auth::hash(p).unwrap()).unwrap();
         }
         let audio = d.join("a.sock");
-        let options = Options { audio_socket: audio.clone(), clock_socket: d.join("c.sock"), password_file: f, root: d.join("root") };
+        let options = Options {
+            audio_socket: audio.clone(),
+            clock_socket: d.join("c.sock"),
+            password_file: f,
+            root: d.join("root"),
+        };
         Env { app: router(options), audio }
     }
 
@@ -332,7 +362,10 @@ mod tests {
         assert_eq!(s, 200);
         let (s, _, b) = send(&e.app, "POST", "/api/control", &c, r#"{"cmd":"set_channels","rx":99,"tx":2}"#).await;
         assert!(s == 400 && b.contains("too many channels"));
-        for routing in [r#"{"cmd":"subscribe","rx":1,"channel":"01","device":"d"}"#, r#"{"cmd":"unsubscribe","rx":1}"#] {
+        for routing in [
+            r#"{"cmd":"subscribe","rx":1,"channel":"01","device":"d"}"#,
+            r#"{"cmd":"unsubscribe","rx":1}"#,
+        ] {
             let (s, _, b) = send(&e.app, "POST", "/api/control", &c, routing).await;
             assert!(s == 403 && b.contains("Dante Controller"), "{routing}");
         }

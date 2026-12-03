@@ -7,6 +7,10 @@ fn main() {
     let dist = Path::new("ui/dist");
     if !dist.join("index.html").exists() {
         fs::create_dir_all(dist).unwrap();
-        fs::write(dist.join("index.html"), "<!doctype html><title>pi-dante</title><p>UI not built. See crates/web/ui.</p>").unwrap();
+        fs::write(
+            dist.join("index.html"),
+            "<!doctype html><title>pi-dante</title><p>UI not built. See crates/web/ui.</p>",
+        )
+        .unwrap();
     }
 }

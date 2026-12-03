@@ -7,10 +7,20 @@
 // http://opensource.org/licenses/MIT>, at your option. This file may not be
 // copied, modified, or distributed except according to those terms.
 
-use std::{os::unix::net::{SocketAddr, UnixDatagram}, path::PathBuf, sync::Mutex, time::Duration};
 use custom_error::custom_error;
-use nix::{fcntl::OFlag, libc::{O_RDONLY, S_IFCHR, S_IFMT}, sys::stat::Mode, time::ClockId, libc};
-
+use nix::{
+    fcntl::OFlag,
+    libc,
+    libc::{O_RDONLY, S_IFCHR, S_IFMT},
+    sys::stat::Mode,
+    time::ClockId,
+};
+use std::{
+    os::unix::net::{SocketAddr, UnixDatagram},
+    path::PathBuf,
+    sync::Mutex,
+    time::Duration,
+};
 
 const OVERLAY_SIZE_BYTES: usize = 40;
 
@@ -114,7 +124,9 @@ fn errno() -> libc::c_int {
 #[inline(always)]
 fn clock_now_ns(clock: nix::time::ClockId) -> i64 {
     let timespec = clock.now().unwrap();
-    (timespec.tv_sec() as i64).wrapping_mul(1_000_000_000i64).wrapping_add(timespec.tv_nsec() as i64)
+    (timespec.tv_sec() as i64)
+        .wrapping_mul(1_000_000_000i64)
+        .wrapping_add(timespec.tv_nsec() as i64)
 }
 
 impl ClockOverlay {
@@ -122,7 +134,7 @@ impl ClockOverlay {
         if buff.len() < OVERLAY_SIZE_BYTES {
             return Err(OverlayReceiveError::PacketTooShort);
         }
-        if buff[0]!=b'V' || buff[1]!=b'C' {
+        if buff[0] != b'V' || buff[1] != b'C' {
             return Err(OverlayReceiveError::UnexpectedData);
         }
         let major_version = u16::from_ne_bytes(buff[2..4].try_into().unwrap());
@@ -150,23 +162,23 @@ impl ClockOverlay {
     }
 
     /// Returns current underlying clock's timestamp in nanoseconds. May wrap.
-    #[cfg(feature="unix")]
+    #[cfg(feature = "unix")]
     pub fn now_underlying_ns(&self) -> i64 {
-        clock_now_ns(nix::time::ClockId::from_raw(self.clock_id as nix::libc::clockid_t))
+        clock_now_ns(nix::time::ClockId::from_raw(
+            self.clock_id as nix::libc::clockid_t,
+        ))
     }
 
     /// Returns current timestamp (in nanoseconds) obtained from underlying clock, then shifted and scaled to overlay clock's timescale. May wrap.
-    #[cfg(feature="unix")]
+    #[cfg(feature = "unix")]
     pub fn now_ns(&self) -> i64 {
         self.underlying_to_overlay_ns(self.now_underlying_ns())
     }
 
     /// Returns actual frequency correction factor, adjusted for hardware clock's scale
-    #[cfg(target_os="linux")]
+    #[cfg(target_os = "linux")]
     pub fn freq_scale_including_hw(&self) -> f64 {
-        let mut timex = libc::timex {
-            ..EMPTY_TIMEX
-        };
+        let mut timex = libc::timex { ..EMPTY_TIMEX };
         // safety: clock_id is believed to be open
         // TODO: handle errors
         let _r = unsafe { libc::clock_adjtime(self.clock_id as _, &mut timex) };
@@ -175,9 +187,9 @@ impl ClockOverlay {
     }
 }
 
-#[cfg(feature="unix")]
+#[cfg(feature = "unix")]
 /// Guarded clock.
-/// 
+///
 /// Workaround for situations where the underlying clock isn't guaranteed to be monotonic.
 /// It may happen because software-timestamped network sockets can only use CLOCK_REALTIME which is settable via NTP.
 /// Then, before PTP daemon notices that clock jumped and updates shift, we may have discontinuity.
@@ -211,10 +223,10 @@ impl SafeTimestamp {
     }
 }
 
-#[cfg(feature="unix")]
+#[cfg(feature = "unix")]
 impl SafeClock {
     /// Creates new `SafeClock` with specified tolerance (in fractional seconds per second) and a default guard clock.
-    /// 
+    ///
     /// To prevent false detection of clock jumps, tolerance should be larger than maximum expected clock drift that can accumulate between
     /// subsequent calls to [`SafeClock::now`].
     pub fn new(tolerance: f64, timeout_ns: i64) -> Self {
@@ -222,12 +234,16 @@ impl SafeClock {
     }
 
     /// Creates new `SafeClock` with specified tolerance (in fractional seconds per second) and specified guard clock.
-    /// 
+    ///
     /// Guard clock should be monotonic to serve its function ([`nix::time::ClockId::CLOCK_MONOTONIC`] or its variant `_RAW`, `_COARSE`, `_FAST`, `_PRECISE`).
-    /// 
+    ///
     /// To prevent false detection of clock jumps, tolerance should be larger than maximum expected clock drift that can accumulate between
     /// subsequent calls to [`SafeClock::now`].
-    pub fn new_with_guard(tolerance: f64, timeout_ns: i64, guard_clock: nix::time::ClockId) -> Self {
+    pub fn new_with_guard(
+        tolerance: f64,
+        timeout_ns: i64,
+        guard_clock: nix::time::ClockId,
+    ) -> Self {
         Self {
             guard_clock,
             last_update: None,
@@ -241,7 +257,10 @@ impl SafeClock {
     pub fn now(&mut self, overlay: &ClockOverlay) -> SafeTimestamp {
         let now_main = overlay.now_ns();
         if (overlay.clock_id as nix::libc::clockid_t) == self.guard_clock.as_raw() {
-            return SafeTimestamp{ nanos: now_main, estimated: false };
+            return SafeTimestamp {
+                nanos: now_main,
+                estimated: false,
+            };
         }
 
         let now_guard = clock_now_ns(self.guard_clock);
@@ -251,15 +270,25 @@ impl SafeClock {
             let elapsed_guard = now_guard.wrapping_sub(last_guard);
             //debug_assert!(elapsed_guard >= 0);
             let tolerance = ((self.tolerance * (elapsed_guard as f64)) as i64).max(1_500_000); // XXX TODO
-            if ((elapsed_main < 0) || (elapsed_main.wrapping_sub(elapsed_guard).abs() > tolerance)) &&
-                ((!self.skewed) || (elapsed_guard <= self.timeout_ns)) {
+            if ((elapsed_main < 0) || (elapsed_main.wrapping_sub(elapsed_guard).abs() > tolerance))
+                && ((!self.skewed) || (elapsed_guard <= self.timeout_ns))
+            {
                 update_last = false;
-                SafeTimestamp{ nanos: last_main.wrapping_add(elapsed_guard), estimated: true }
+                SafeTimestamp {
+                    nanos: last_main.wrapping_add(elapsed_guard),
+                    estimated: true,
+                }
             } else {
-                SafeTimestamp{ nanos: now_main, estimated: false }
+                SafeTimestamp {
+                    nanos: now_main,
+                    estimated: false,
+                }
             }
         } else {
-            SafeTimestamp{ nanos: now_main, estimated: false }
+            SafeTimestamp {
+                nanos: now_main,
+                estimated: false,
+            }
         };
         if update_last {
             self.last_update = Some((now_main, now_guard));
@@ -268,7 +297,6 @@ impl SafeClock {
         now
     }
 }
-
 
 /// Default path to usrvclock datagram Unix-domain socket
 pub const DEFAULT_SERVER_SOCKET_PATH: &str = "/tmp/ptp-usrvclock";
@@ -300,9 +328,9 @@ impl Server {
     }
 
     /// Sends overlay update to connected clients.
-    /// 
+    ///
     /// This function is non-blocking.
-    /// 
+    ///
     /// It is recommended to call it at least once per second. Otherwise newly connected clients will wait too long for the first update.
     /// This recommendation may be removed in future versions.
     pub fn send(&mut self, overlay: ClockOverlay) {
@@ -322,19 +350,16 @@ impl Server {
         while let Ok((_size, client)) = self.socket.recv_from(&mut buff) {
             self.clients.push(client);
         }
-        
+
         // send update to all clients while removing disconnected ones
-        self.clients.retain(|client| {
-            match self.socket.send_to_addr(&buff, &client) {
+        self.clients
+            .retain(|client| match self.socket.send_to_addr(&buff, &client) {
                 Ok(_) => true,
-                Err(e) => {
-                    match e.kind() {
-                        std::io::ErrorKind::WouldBlock => true,
-                        _ => false
-                    }
-                }
-            }
-        });
+                Err(e) => match e.kind() {
+                    std::io::ErrorKind::WouldBlock => true,
+                    _ => false,
+                },
+            });
     }
 }
 
@@ -353,7 +378,11 @@ fn socket_identity(path: &std::path::Path) -> Option<(u64, u64, i64, i64)> {
 
 fn client_socket_path(counter: i32) -> PathBuf {
     let mut path = std::env::temp_dir();
-    path.push(format!("usrvclock-client.{}.{}", std::process::id(), counter));
+    path.push(format!(
+        "usrvclock-client.{}.{}",
+        std::process::id(),
+        counter
+    ));
     path
 }
 
@@ -377,7 +406,7 @@ impl BlockingClient {
     }
 
     /// Receives a single overlay update. If the server stops (is restarted, crashes etc.), it will try to connect again.
-    /// 
+    ///
     /// This function is blocking.
     pub fn recv(&mut self) -> Result<ClockOverlay, OverlayReceiveError> {
         let mut counter = 0;
@@ -405,7 +434,7 @@ impl BlockingClient {
                 match socket.recv(&mut buff) {
                     Ok(size) => {
                         return ClockOverlay::decode(&buff[0..size]);
-                    },
+                    }
                     _ => {
                         let _ = std::fs::remove_file(self.local_path.as_ref().unwrap());
                         self.socket = None;
@@ -417,23 +446,23 @@ impl BlockingClient {
 }
 
 /// Async client utilizing the [`tokio`] library - receiver of clock overlay updates.
-/// 
+///
 /// Overlay updates are sent to [`tokio::sync::broadcast`] channel which can be subscribed using [`AsyncClient::subscribe`].
 /// Errors are passed to `error_handler` callback specified when starting the client.
-#[cfg(feature="tokio")]
+#[cfg(feature = "tokio")]
 pub struct AsyncClient {
     shutdown: tokio::sync::oneshot::Sender<()>,
     sender: tokio::sync::watch::Sender<Option<ClockOverlay>>,
     join_handle: tokio::task::JoinHandle<()>,
 }
 
-#[cfg(feature="tokio")]
+#[cfg(feature = "tokio")]
 impl AsyncClient {
     /// Starts the client coroutine using [`tokio::spawn`]. Returns [`AsyncClient`] instance.
-    /// 
+    ///
     /// `path` is server socket path. It must be configurable by user and default to [`DEFAULT_SERVER_SOCKET_PATH`],
     /// unless your application has a good reason to use a different convention (e.g. it supports multiple PTP clock domains)
-    /// 
+    ///
     /// `error_handler` is a callback which should print warning messages to the user
     pub fn start(path: PathBuf, error_handler: Box<dyn FnMut(OverlayReceiveError) + Send>) -> Self {
         let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
@@ -442,7 +471,10 @@ impl AsyncClient {
 
         let path = path.to_owned();
         //println!("path: {path:?}");
-        let join_handle = if nix::sys::stat::stat(&path).map(|stat|(stat.st_mode & S_IFMT)==S_IFCHR).unwrap_or(false) {
+        let join_handle = if nix::sys::stat::stat(&path)
+            .map(|stat| (stat.st_mode & S_IFMT) == S_IFCHR)
+            .unwrap_or(false)
+        {
             //println!("opening device");
             let fd = nix::fcntl::open(&path, OFlag::O_RDWR, Mode::empty()).unwrap_or_else(|_| {
                 // retry without writing, however, freq_scale_including_hw will return invalid values
@@ -454,7 +486,7 @@ impl AsyncClient {
                 clock_id: clock_id.into(),
                 last_sync: 0,
                 shift: 0,
-                freq_scale: 0.0
+                freq_scale: 0.0,
             }));
             tokio::spawn(async move {
                 shutdown_rx.await;
@@ -466,7 +498,7 @@ impl AsyncClient {
                     path: PathBuf,
                     tx: tokio::sync::watch::Sender<Option<ClockOverlay>>,
                     mut error_handler: Box<dyn FnMut(OverlayReceiveError) + Send>,
-                    file_to_delete: &Mutex<Option<PathBuf>>
+                    file_to_delete: &Mutex<Option<PathBuf>>,
                 ) {
                     let mut socket_opt: Option<(tokio::net::UnixDatagram, PathBuf)> = None;
                     let mut server_identity = None;
@@ -479,7 +511,9 @@ impl AsyncClient {
                             let result = tokio::net::UnixDatagram::bind(&local_path);
                             match result {
                                 Ok(socket) => {
-                                    if socket.connect(&path).is_err() || socket.send(&[]).await.is_err() {
+                                    if socket.connect(&path).is_err()
+                                        || socket.send(&[]).await.is_err()
+                                    {
                                         drop(socket);
                                         let _ = std::fs::remove_file(&local_path);
                                         tokio::time::sleep(Duration::from_millis(250)).await;
@@ -487,7 +521,7 @@ impl AsyncClient {
                                         *file_to_delete.lock().unwrap() = Some(local_path.clone());
                                         socket_opt = Some((socket, local_path));
                                     }
-                                },
+                                }
                                 Err(_e) => {
                                     tokio::time::sleep(Duration::from_millis(250)).await;
                                 }
@@ -496,7 +530,11 @@ impl AsyncClient {
                         if let Some((socket, local_path)) = &socket_opt {
                             let mut buff = [0u8; OVERLAY_SIZE_BYTES];
                             // A datagram socket does not report that the server is gone, so check from time to time.
-                            let received = tokio::time::timeout(Duration::from_secs(1), socket.recv(&mut buff)).await;
+                            let received = tokio::time::timeout(
+                                Duration::from_secs(1),
+                                socket.recv(&mut buff),
+                            )
+                            .await;
                             let lost = match received {
                                 Err(_) => socket_identity(&path) != server_identity,
                                 Ok(Err(_)) => true,
@@ -504,7 +542,7 @@ impl AsyncClient {
                                     match ClockOverlay::decode(&buff[0..size]) {
                                         Ok(v) => {
                                             let _ = tx.send(Some(v));
-                                        },
+                                        }
                                         Err(e) => {
                                             (error_handler)(e);
                                         }
@@ -537,7 +575,7 @@ impl AsyncClient {
         Self {
             sender,
             shutdown: shutdown_tx,
-            join_handle
+            join_handle,
         }
     }
 
@@ -552,7 +590,6 @@ impl AsyncClient {
         self.sender.subscribe()
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -584,7 +621,7 @@ mod tests {
         server_thr.join().unwrap();
     }
 
-    #[cfg(feature="tokio")]
+    #[cfg(feature = "tokio")]
     #[tokio::test]
     async fn tokio_send_recv() {
         let test_overlay = ClockOverlay {
@@ -601,7 +638,10 @@ mod tests {
                 server.send(test_overlay);
             }
         });
-        let client = AsyncClient::start("/tmp/usrvclock-test-tokio".into(), Box::new(|e| panic!("{e:?}")));
+        let client = AsyncClient::start(
+            "/tmp/usrvclock-test-tokio".into(),
+            Box::new(|e| panic!("{e:?}")),
+        );
         let mut receiver1 = client.subscribe();
         let mut receiver2 = client.subscribe();
         for _ in 0..2 {
@@ -616,20 +656,27 @@ mod tests {
         server_thr.join().unwrap();
     }
 
-    #[cfg(feature="tokio")]
+    #[cfg(feature = "tokio")]
     #[tokio::test]
     async fn client_survives_server_restart() {
         let path: PathBuf = "/tmp/usrvclock-test-restart".into();
         let client = AsyncClient::start(path.clone(), Box::new(|e| panic!("{e:?}")));
         let mut receiver = client.subscribe();
         for generation in 1..=2 {
-            let overlay = ClockOverlay { clock_id: 33, last_sync: generation, shift: 0, freq_scale: 0.0 };
+            let overlay = ClockOverlay {
+                clock_id: 33,
+                last_sync: generation,
+                shift: 0,
+                freq_scale: 0.0,
+            };
             let mut server = Server::new(path.clone()).unwrap();
             let mut received = false;
             for _ in 0..40 {
                 server.send(overlay);
                 tokio::time::sleep(Duration::from_millis(100)).await;
-                received |= receiver.borrow_and_update().is_some_and(|o| o.last_sync == generation);
+                received |= receiver
+                    .borrow_and_update()
+                    .is_some_and(|o| o.last_sync == generation);
             }
             assert!(received, "server number {generation}");
         }
@@ -644,30 +691,39 @@ mod tests {
             clock_id: clock.as_raw() as i64,
             last_sync: 0,
             shift: shift,
-            freq_scale: 0.0
+            freq_scale: 0.0,
         };
         let underlying_ts = 12_312_312_333_333_343i64;
-        assert_eq!(shifting_overlay.underlying_to_overlay_ns(underlying_ts), underlying_ts + shift);
+        assert_eq!(
+            shifting_overlay.underlying_to_overlay_ns(underlying_ts),
+            underlying_ts + shift
+        );
 
         let sync_age = 2_400_000_000;
         let shifting_and_slow_overlay = ClockOverlay {
             clock_id: clock.as_raw() as i64,
             last_sync: underlying_ts - sync_age,
             shift: shift,
-            freq_scale: -0.25
+            freq_scale: -0.25,
         };
-        assert_eq!(shifting_and_slow_overlay.underlying_to_overlay_ns(underlying_ts), underlying_ts + shift - sync_age/4);
+        assert_eq!(
+            shifting_and_slow_overlay.underlying_to_overlay_ns(underlying_ts),
+            underlying_ts + shift - sync_age / 4
+        );
 
         let shifting_and_fast_overlay = ClockOverlay {
             clock_id: clock.as_raw() as i64,
             last_sync: underlying_ts - sync_age,
             shift: shift,
-            freq_scale: 0.5
+            freq_scale: 0.5,
         };
-        assert_eq!(shifting_and_fast_overlay.underlying_to_overlay_ns(underlying_ts), underlying_ts + shift + sync_age/2);
+        assert_eq!(
+            shifting_and_fast_overlay.underlying_to_overlay_ns(underlying_ts),
+            underlying_ts + shift + sync_age / 2
+        );
     }
-    
-    #[cfg(feature="unix")]
+
+    #[cfg(feature = "unix")]
     #[test]
     fn now_computations() {
         let epsilon_ns = 5_000_000; // 5 ms
@@ -675,7 +731,7 @@ mod tests {
             clock_id: nix::time::ClockId::CLOCK_MONOTONIC.as_raw() as i64,
             last_sync: 0,
             shift: 0,
-            freq_scale: 0.0
+            freq_scale: 0.0,
         };
         let start = identity_overlay.now_underlying_ns();
         let slow_overlay = ClockOverlay {
@@ -693,7 +749,7 @@ mod tests {
             freq_scale: 1.0,
             ..identity_overlay
         };
-        
+
         let diff = slow_overlay.now_ns().wrapping_sub(start);
         assert!(diff >= 0);
         assert!(diff < epsilon_ns);
@@ -703,7 +759,7 @@ mod tests {
         assert!(overlay_ts < epsilon_ns);
 
         std::thread::sleep(Duration::from_millis(200));
-        
+
         // sleep() may overshoot by an arbitrary amount, so compare each overlay with
         // readings of the underlying clock taken just before and after it.
         let check = |overlay: &ClockOverlay, expected: &dyn Fn(i64) -> i64| {
@@ -721,7 +777,7 @@ mod tests {
 
     const NS_IN_MS: i64 = 1_000_000;
 
-    #[cfg(feature="unix")]
+    #[cfg(feature = "unix")]
     #[test]
     fn safe_clock() {
         let epsilon_ns = 5 * NS_IN_MS;
@@ -730,7 +786,7 @@ mod tests {
             clock_id: nix::time::ClockId::CLOCK_MONOTONIC_RAW.as_raw() as i64,
             last_sync: 0,
             shift: 0,
-            freq_scale: 0.0
+            freq_scale: 0.0,
         };
         let mut safe = SafeClock::new(tolerance, 205 * NS_IN_MS);
 

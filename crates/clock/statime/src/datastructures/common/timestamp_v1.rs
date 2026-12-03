@@ -1,4 +1,7 @@
-use crate::{datastructures::{WireFormat, WireFormatError}, time::Time};
+use crate::{
+    datastructures::{WireFormat, WireFormatError},
+    time::Time,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, PartialOrd, Ord)]
 pub struct WireTimestampV1 {

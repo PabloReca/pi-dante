@@ -869,7 +869,10 @@ mod tests {
     assert_eq!(output.readable_until(), 4);
     assert_eq!(output.holes_count(), 0);
     let mut read_values = vec![0; 4];
-    assert_eq!(output.read_at(0, &mut read_values), ReadResult { useful_start_index: 0, useful_end_index: 4 });
+    assert_eq!(
+      output.read_at(0, &mut read_values),
+      ReadResult { useful_start_index: 0, useful_end_index: 4 }
+    );
     assert_eq!(read_values, vec![0, 1, 2, 3]);
   }
 
@@ -887,10 +890,16 @@ mod tests {
   fn test_close_items_until_future_fill_empty_buffer() {
     let (mut input, output) = new_owned(16, 100, 100);
     let mut read_values = vec![-1; 8];
-    assert_eq!(output.read_at(100, &mut read_values), ReadResult { useful_start_index: 0, useful_end_index: 0 });
+    assert_eq!(
+      output.read_at(100, &mut read_values),
+      ReadResult { useful_start_index: 0, useful_end_index: 0 }
+    );
     input.close_items_until(108);
     assert_eq!(output.readable_until(), 108);
-    assert_eq!(output.read_at(100, &mut read_values), ReadResult { useful_start_index: 0, useful_end_index: 8 });
+    assert_eq!(
+      output.read_at(100, &mut read_values),
+      ReadResult { useful_start_index: 0, useful_end_index: 8 }
+    );
     assert_eq!(read_values, vec![0; 8]);
   }
 
@@ -899,10 +908,16 @@ mod tests {
     let (mut input, output) = new_owned(16, 0, 100);
     input.write_from_at(0, (0..4).map(|x| x as i32));
     let mut read_values = vec![-1; 8];
-    assert_eq!(output.read_at(4, &mut read_values[4..8]), ReadResult { useful_start_index: 0, useful_end_index: 0 });
+    assert_eq!(
+      output.read_at(4, &mut read_values[4..8]),
+      ReadResult { useful_start_index: 0, useful_end_index: 0 }
+    );
     input.close_items_until(8);
     assert_eq!(output.readable_until(), 8);
-    assert_eq!(output.read_at(0, &mut read_values), ReadResult { useful_start_index: 0, useful_end_index: 8 });
+    assert_eq!(
+      output.read_at(0, &mut read_values),
+      ReadResult { useful_start_index: 0, useful_end_index: 8 }
+    );
     assert_eq!(read_values, vec![0, 1, 2, 3, 0, 0, 0, 0]);
   }
 
@@ -910,10 +925,16 @@ mod tests {
   fn test_close_items_until_future_fill_wraparound() {
     let (mut input, output) = new_owned(16, 14, 100);
     let mut read_values = vec![-1; 4];
-    assert_eq!(output.read_at(14, &mut read_values), ReadResult { useful_start_index: 0, useful_end_index: 0 });
+    assert_eq!(
+      output.read_at(14, &mut read_values),
+      ReadResult { useful_start_index: 0, useful_end_index: 0 }
+    );
     input.close_items_until(18);
     assert_eq!(output.readable_until(), 18);
-    assert_eq!(output.read_at(14, &mut read_values), ReadResult { useful_start_index: 0, useful_end_index: 4 });
+    assert_eq!(
+      output.read_at(14, &mut read_values),
+      ReadResult { useful_start_index: 0, useful_end_index: 4 }
+    );
     assert_eq!(read_values, vec![0; 4]);
   }
 
@@ -930,7 +951,10 @@ mod tests {
     assert_eq!(output.readable_until(), 6);
     assert_eq!(output.holes_count(), 1);
     let mut read_values = vec![-1; 6];
-    assert_eq!(output.read_at(0, &mut read_values), ReadResult { useful_start_index: 0, useful_end_index: 6 });
+    assert_eq!(
+      output.read_at(0, &mut read_values),
+      ReadResult { useful_start_index: 0, useful_end_index: 6 }
+    );
     assert_eq!(read_values, vec![0, 1, 0, 0, 4, 5]);
   }
 
@@ -940,10 +964,16 @@ mod tests {
     input.write_from_at(0, (100..108).map(|x| x as i32));
     input.shared().reset(200);
     let mut read_values = vec![-1; 4];
-    assert_eq!(output.read_at(200, &mut read_values), ReadResult { useful_start_index: 0, useful_end_index: 0 });
+    assert_eq!(
+      output.read_at(200, &mut read_values),
+      ReadResult { useful_start_index: 0, useful_end_index: 0 }
+    );
     input.close_items_until(204);
     assert_eq!(output.readable_until(), 204);
-    assert_eq!(output.read_at(200, &mut read_values), ReadResult { useful_start_index: 0, useful_end_index: 4 });
+    assert_eq!(
+      output.read_at(200, &mut read_values),
+      ReadResult { useful_start_index: 0, useful_end_index: 4 }
+    );
     assert_eq!(read_values, vec![0; 4]);
   }
 
@@ -974,7 +1004,10 @@ mod tests {
     assert_eq!(output.readable_until(), 6);
     assert_eq!(output.holes_count(), 1);
     let mut read_values = vec![-1; 6];
-    assert_eq!(output.read_at(0, &mut read_values), ReadResult { useful_start_index: 0, useful_end_index: 6 });
+    assert_eq!(
+      output.read_at(0, &mut read_values),
+      ReadResult { useful_start_index: 0, useful_end_index: 6 }
+    );
     assert_eq!(read_values, vec![0, 1, 0, 0, 4, 5]);
   }
 
@@ -994,7 +1027,10 @@ mod tests {
     assert_eq!(output.readable_until(), 8);
     assert_eq!(output.holes_count(), 2);
     let mut read_values = vec![-1; 8];
-    assert_eq!(output.read_at(0, &mut read_values), ReadResult { useful_start_index: 0, useful_end_index: 8 });
+    assert_eq!(
+      output.read_at(0, &mut read_values),
+      ReadResult { useful_start_index: 0, useful_end_index: 8 }
+    );
     assert_eq!(read_values, vec![0, 1, 0, 0, 0, 0, 6, 7]);
   }
 
@@ -1046,33 +1082,31 @@ mod tests {
     std::mem::forget(buf.clone());
 
     let valid = Arc::new(std::sync::RwLock::new(true));
-    let params = unsafe {
-      ExternalBufferParameters::new(buf.as_ptr(), buf.len(), 1, valid.clone(), None)
-    };
+    let params =
+      unsafe { ExternalBufferParameters::new(buf.as_ptr(), buf.len(), 1, valid.clone(), None) };
 
     let mut input = wrap_external_sink(&params, 12, 100);
     let output = RBOutput { rb: input.shared().clone() };
 
     // Write samples 14..18 (wraparound)
     input.write_from_at(14, (100..104).map(|x| x as i32));
-    
+
     // There must be a hole 12..14, but not counted yet since we haven't closed it
     assert_eq!(output.holes_count(), 0);
     assert_eq!(output.readable_until(), 12);
     assert_eq!(buf[12].load(Ordering::Relaxed), -1);
     assert_eq!(buf[13].load(Ordering::Relaxed), -1);
-    
-    
+
     // Close the hole
     // (actually, close items a bit before writing_pos to verify that it detects the hole already)
     input.close_items_until(16);
-    
+
     assert_eq!(output.holes_count(), 1);
     assert_eq!(buf[12].load(Ordering::Relaxed), 0);
     assert_eq!(buf[13].load(Ordering::Relaxed), 0);
-    
+
     let last_holes_count = output.holes_count();
-    
+
     input.close_items_until(18);
     assert_eq!(output.readable_until(), 18);
     assert_eq!(output.holes_count(), last_holes_count);
@@ -1105,7 +1139,7 @@ mod tests {
     // 12..14 contain the initial hole, already fixed
     assert_eq!(buf[12].load(Ordering::Relaxed), 0);
     assert_eq!(buf[13].load(Ordering::Relaxed), 0);
-    
+
     // Everything else still carries the initial sentinel.
     for i in 4..12 {
       assert_eq!(buf[i].load(Ordering::Relaxed), -1);
@@ -1161,11 +1195,8 @@ mod tests {
 
     let mut buf3 = vec![-1; 18];
     assert_eq!(output.read_at(0, &mut buf3), ReadResult { useful_start_index: 0, useful_end_index: 18 });
-    let expected: Vec<i32> = vec![42, 43, 44, 45, 50, 51, 52, 53, 54, 55]
-      .into_iter()
-      .chain(vec![0; 4])
-      .chain(70..74)
-      .collect();
+    let expected: Vec<i32> =
+      vec![42, 43, 44, 45, 50, 51, 52, 53, 54, 55].into_iter().chain(vec![0; 4]).chain(70..74).collect();
     assert_eq!(buf3, expected);
   }
 }

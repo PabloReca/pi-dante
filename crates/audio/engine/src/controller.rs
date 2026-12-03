@@ -16,7 +16,12 @@ const ACQUIRE_SECONDS: f64 = 15.0;
 
 impl RateController {
     pub fn new(sample_rate: u32) -> Self {
-        Self { rate: sample_rate as f64, filtered: None, integral: 0.0, elapsed: 0.0 }
+        Self {
+            rate: sample_rate as f64,
+            filtered: None,
+            integral: 0.0,
+            elapsed: 0.0,
+        }
     }
 
     /// Forget the position error but keep the learned drift.

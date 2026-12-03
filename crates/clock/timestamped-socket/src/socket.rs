@@ -98,9 +98,8 @@ fn select_timestamp(
 
     match mode {
         SoftwareAll | SoftwareRecv => software,
-        HardwareAll | HardwareRecv |
-        HardwarePTPv2All | HardwarePTPv2Recv |
-        HardwarePTPv1All | HardwarePTPv1Recv => hardware,
+        HardwareAll | HardwareRecv | HardwarePTPv2All | HardwarePTPv2Recv | HardwarePTPv1All
+        | HardwarePTPv1Recv => hardware,
         None => Option::None,
     }
 }
@@ -197,7 +196,9 @@ impl<A: NetworkAddress> Socket<A, Open> {
 
         if matches!(
             self.timestamp_mode,
-            InterfaceTimestampMode::HardwarePTPv2All | InterfaceTimestampMode::HardwarePTPv1All | InterfaceTimestampMode::SoftwareAll
+            InterfaceTimestampMode::HardwarePTPv2All
+                | InterfaceTimestampMode::HardwarePTPv1All
+                | InterfaceTimestampMode::SoftwareAll
         ) {
             #[cfg(target_os = "linux")]
             {
@@ -237,7 +238,9 @@ impl<A: NetworkAddress> Socket<A, Connected> {
 
         if matches!(
             self.timestamp_mode,
-            InterfaceTimestampMode::HardwarePTPv2All | InterfaceTimestampMode::HardwarePTPv1All | InterfaceTimestampMode::SoftwareAll
+            InterfaceTimestampMode::HardwarePTPv2All
+                | InterfaceTimestampMode::HardwarePTPv1All
+                | InterfaceTimestampMode::SoftwareAll
         ) {
             #[cfg(target_os = "linux")]
             {

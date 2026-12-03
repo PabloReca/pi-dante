@@ -54,7 +54,10 @@ impl Table {
             }
         }
         out.into_iter()
-            .map(|(name, c)| Device { name: name.to_owned(), channels: c.into_values().map(str::to_owned).collect() })
+            .map(|(name, c)| Device {
+                name: name.to_owned(),
+                channels: c.into_values().map(str::to_owned).collect(),
+            })
             .collect()
     }
 }
@@ -69,11 +72,15 @@ pub fn start(address: Ipv4Addr, table: Arc<Mutex<Table>>) -> Result<DiscoveryHan
         .build(IpVersion::V4)
         .map_err(|e| format!("{e:?}"))?;
     Ok(discovery.run_in_background(move |event| {
-        let (DiscoveryEvent::ResponderFound(r) | DiscoveryEvent::ResponseUpdate { new: r, .. }) = event else { return };
+        let (DiscoveryEvent::ResponderFound(r) | DiscoveryEvent::ResponseUpdate { new: r, .. }) = event else {
+            return;
+        };
         let m = &r.last_response;
         for answer in m.answers() {
             let Some(RData::PTR(name)) = answer.data() else { continue };
-            let Some(label) = name.iter().next().and_then(|l| std::str::from_utf8(l).ok()) else { continue };
+            let Some(label) = name.iter().next().and_then(|l| std::str::from_utf8(l).ok()) else {
+                continue;
+            };
             let txt: Vec<String> = m
                 .answers()
                 .iter()
@@ -105,8 +112,14 @@ mod tests {
         assert_eq!(
             t.devices("own"),
             vec![
-                Device { name: "mixer".into(), channels: vec!["Vocals".into(), "02".into(), "10".into()] },
-                Device { name: "other".into(), channels: vec!["X".into()] },
+                Device {
+                    name: "mixer".into(),
+                    channels: vec!["Vocals".into(), "02".into(), "10".into()]
+                },
+                Device {
+                    name: "other".into(),
+                    channels: vec!["X".into()]
+                },
             ]
         );
     }

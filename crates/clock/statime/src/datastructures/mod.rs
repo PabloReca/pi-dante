@@ -15,7 +15,6 @@ pub enum MessageV<'a> {
     PTPv2(messages::Message<'a>),
 }
 
-
 #[derive(Clone, Debug)]
 pub(crate) enum WireFormatError {
     EnumConversionError,
@@ -62,5 +61,3 @@ trait WireFormat: Debug + Clone + Eq {
     /// error.
     fn deserialize(buffer: &[u8]) -> Result<Self, WireFormatError>;
 }
-
-

@@ -1,7 +1,12 @@
 //! Raspberry Pi health, read from /proc, /sys and vcgencmd.
 
 use serde::Serialize;
-use std::{collections::HashMap, fs, path::{Path, PathBuf}, time::Instant};
+use std::{
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
 #[derive(Serialize, Debug, Default, Clone)]
 pub struct System {
@@ -69,7 +74,10 @@ fn memory(meminfo: &str) -> Option<Usage> {
         Some(l.split_whitespace().nth(1)?.parse::<u64>().ok()? * 1024)
     };
     let total = field("MemTotal:")?;
-    Some(Usage { used: total.saturating_sub(field("MemAvailable:")?), total })
+    Some(Usage {
+        used: total.saturating_sub(field("MemAvailable:")?),
+        total,
+    })
 }
 
 /// Pairs `NAME_A current(..)=x` with `NAME_V volt(..)=y`.
@@ -77,8 +85,12 @@ fn power(adc: &str) -> Option<f64> {
     let mut amps = HashMap::new();
     let mut volts = HashMap::new();
     for line in adc.lines() {
-        let (Some(name), Some((_, value))) = (line.split_whitespace().next(), line.split_once('=')) else { continue };
-        let Ok(v) = value.trim_end_matches(['A', 'V']).parse::<f64>() else { continue };
+        let (Some(name), Some((_, value))) = (line.split_whitespace().next(), line.split_once('=')) else {
+            continue;
+        };
+        let Ok(v) = value.trim_end_matches(['A', 'V']).parse::<f64>() else {
+            continue;
+        };
         if let Some(rail) = name.strip_suffix("_A") {
             amps.insert(rail, v);
         } else if let Some(rail) = name.strip_suffix("_V") {
@@ -111,7 +123,10 @@ fn disk(path: &Path) -> Option<Usage> {
     }
     let unit = s.f_frsize as u64;
     let total = s.f_blocks as u64 * unit;
-    Some(Usage { used: total.saturating_sub(s.f_bfree as u64 * unit), total })
+    Some(Usage {
+        used: total.saturating_sub(s.f_bfree as u64 * unit),
+        total,
+    })
 }
 
 fn ipv4_of(name: &str) -> Option<String> {
@@ -124,7 +139,11 @@ fn ipv4_of(name: &str) -> Option<String> {
     while !p.is_null() {
         let a = unsafe { &*p };
         let ifname = unsafe { std::ffi::CStr::from_ptr(a.ifa_name) };
-        if found.is_none() && !a.ifa_addr.is_null() && ifname.to_bytes() == name.as_bytes() && unsafe { (*a.ifa_addr).sa_family } as i32 == libc::AF_INET {
+        if found.is_none()
+            && !a.ifa_addr.is_null()
+            && ifname.to_bytes() == name.as_bytes()
+            && unsafe { (*a.ifa_addr).sa_family } as i32 == libc::AF_INET
+        {
             let sin = unsafe { &*(a.ifa_addr as *const libc::sockaddr_in) };
             found = Some(std::net::Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr)).to_string());
         }
@@ -144,7 +163,12 @@ pub struct Reader {
 
 impl Reader {
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        let mut r = Self { root: root.into(), ticks: vec![], bytes: HashMap::new(), last: Instant::now() };
+        let mut r = Self {
+            root: root.into(),
+            ticks: vec![],
+            bytes: HashMap::new(),
+            last: Instant::now(),
+        };
         r.files();
         r
     }
@@ -165,7 +189,11 @@ impl Reader {
             .zip(&self.ticks)
             .map(|(n, o)| {
                 let total = n.1.saturating_sub(o.1);
-                if total == 0 { 0.0 } else { 100.0 * n.0.saturating_sub(o.0) as f64 / total as f64 }
+                if total == 0 {
+                    0.0
+                } else {
+                    100.0 * n.0.saturating_sub(o.0) as f64 / total as f64
+                }
             })
             .collect();
         self.ticks = now;
@@ -182,7 +210,9 @@ impl Reader {
     }
 
     fn network(&mut self, seconds: f64) -> Vec<Network> {
-        let Ok(dirs) = fs::read_dir(self.root.join("sys/class/net")) else { return vec![] };
+        let Ok(dirs) = fs::read_dir(self.root.join("sys/class/net")) else {
+            return vec![];
+        };
         let mut names: Vec<String> = dirs.flatten().filter_map(|d| d.file_name().into_string().ok()).collect();
         names.retain(|n| n.starts_with("eth") || n.starts_with("en") || n.starts_with("wlan"));
         names.sort();
@@ -193,7 +223,13 @@ impl Reader {
                 let stat = |f: &str| self.number(&format!("{base}/statistics/{f}")).unwrap_or(0);
                 let (rx, tx, errors) = (stat("rx_bytes"), stat("tx_bytes"), stat("rx_errors") + stat("tx_errors"));
                 let old = self.bytes.insert(name.clone(), (rx, tx)).unwrap_or((rx, tx));
-                let rate = |a: u64, b: u64| if seconds > 0.0 { a.saturating_sub(b) as f64 * 8.0 / seconds } else { 0.0 };
+                let rate = |a: u64, b: u64| {
+                    if seconds > 0.0 {
+                        a.saturating_sub(b) as f64 * 8.0 / seconds
+                    } else {
+                        0.0
+                    }
+                };
                 Network {
                     up: self.text(&format!("{base}/operstate")).as_deref() == Some("up"),
                     mbps: self.number(&format!("{base}/speed")),
@@ -211,7 +247,9 @@ impl Reader {
     pub fn files(&mut self) -> System {
         let seconds = self.last.elapsed().as_secs_f64();
         self.last = Instant::now();
-        let loads: Option<Vec<f64>> = self.text("proc/loadavg").map(|s| s.split_whitespace().take(3).filter_map(|x| x.parse().ok()).collect());
+        let loads: Option<Vec<f64>> = self
+            .text("proc/loadavg")
+            .map(|s| s.split_whitespace().take(3).filter_map(|x| x.parse().ok()).collect());
         System {
             model: self.text("proc/device-tree/model"),
             hostname: self.text("etc/hostname"),
@@ -284,7 +322,13 @@ mod tests {
     #[test]
     fn memory_uses_available() {
         let m = memory("MemTotal:  4000 kB\nMemFree: 100 kB\nMemAvailable: 3000 kB\n").unwrap();
-        assert_eq!(m, Usage { used: 1000 * 1024, total: 4000 * 1024 });
+        assert_eq!(
+            m,
+            Usage {
+                used: 1000 * 1024,
+                total: 4000 * 1024
+            }
+        );
     }
 
     #[test]

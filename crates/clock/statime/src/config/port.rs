@@ -94,7 +94,6 @@ pub struct PortConfig<A> {
     pub minor_ptp_version: PtpMinorVersion,
     // Notes:
     // Fields specific for delay mechanism are kept as part of [DelayMechanism].
-
     /// PTP protocol version this port will use
     pub protocol_version: ProtocolVersion,
     // Notes: it is technically possible to run different versions of PTP on

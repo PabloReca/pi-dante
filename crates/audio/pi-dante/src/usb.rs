@@ -2,11 +2,18 @@
 //!
 //! The device may come and go; the network side keeps running.
 
-use crate::{clock::{Clock, SAMPLE_RATE}, pcm::Pcm};
+use crate::{
+    clock::{Clock, SAMPLE_RATE},
+    pcm::Pcm,
+};
 use log::{info, warn};
 use pi_dante_control::Stream;
 use pi_dante_engine::{Config, DeviceToNet, MediaRing, NetToDevice};
-use std::{sync::{Arc, Mutex}, thread::sleep, time::{Duration, Instant}};
+use std::{
+    sync::{Arc, Mutex},
+    thread::sleep,
+    time::{Duration, Instant},
+};
 
 const PERIOD: usize = 96;
 const RETRY: Duration = Duration::from_secs(1);
@@ -15,7 +22,11 @@ const REPORT: Duration = Duration::from_secs(30);
 pub type Stats = Arc<Mutex<Stream>>;
 
 fn bridge_config(target: usize) -> Config {
-    Config { sample_rate: SAMPLE_RATE, target, resync_threshold: 960 }
+    Config {
+        sample_rate: SAMPLE_RATE,
+        target,
+        resync_threshold: 960,
+    }
 }
 
 /// Run `session` forever, reopening the device after errors.
@@ -50,11 +61,16 @@ pub fn capture(device: String, latency: usize, mut clock: Clock, ring: Arc<Media
         let pcm = Pcm::open(&device, true, channels, SAMPLE_RATE, PERIOD, latency * 4)?;
         pcm.start()?;
         info!("capture: {device} open");
-        let mut s = Stream { open: true, ..Default::default() };
+        let mut s = Stream {
+            open: true,
+            ..Default::default()
+        };
         let mut last = Instant::now();
         loop {
             *stats.lock().unwrap() = s.clone();
-            let step = pcm.wait(200).and_then(|ready| if ready { pcm.read(&mut buf).map(Some) } else { Ok(None) });
+            let step = pcm
+                .wait(200)
+                .and_then(|ready| if ready { pcm.read(&mut buf).map(Some) } else { Ok(None) });
             let n = match step {
                 Ok(Some(n)) => n,
                 Ok(None) => {
@@ -110,7 +126,10 @@ pub fn playback(device: String, latency: usize, mut clock: Clock, ring: Arc<Medi
             Ok(())
         };
         begin()?;
-        let mut s = Stream { open: true, ..Default::default() };
+        let mut s = Stream {
+            open: true,
+            ..Default::default()
+        };
         let mut last = Instant::now();
         let mut stalled = Instant::now();
         loop {

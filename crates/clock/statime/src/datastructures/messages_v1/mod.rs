@@ -1,11 +1,16 @@
 //! PTPv1 network messages
-pub(crate) use sync_or_delay_req::*;
+use crate::PtpInstanceState;
 pub(crate) use delay_resp::*;
 pub(crate) use follow_up::*;
 pub use header::*;
-use crate::PtpInstanceState;
+pub(crate) use sync_or_delay_req::*;
 
-use super::{common::{PortIdentity, WireTimestampV1}, datasets::{InternalDefaultDS, InternalParentDS}, messages::EnumConversionError, WireFormatError};
+use super::{
+    common::{PortIdentity, WireTimestampV1},
+    datasets::{InternalDefaultDS, InternalParentDS},
+    messages::EnumConversionError,
+    WireFormatError,
+};
 /* use self::{
     management::ManagementMessage,
 }; */
@@ -13,8 +18,8 @@ use super::{common::{PortIdentity, WireTimestampV1}, datasets::{InternalDefaultD
     WireFormatError,
 };
 use crate::config::ClockIdentity; */
-mod sync_or_delay_req;
 mod control_field;
+mod sync_or_delay_req;
 use control_field::ControlField;
 mod delay_resp;
 mod follow_up;
@@ -26,17 +31,15 @@ mod header;
 /// `statime`.
 pub const MAX_DATA_LEN: usize = 255;
 
-
 /// Checks whether message is PTPv1
 pub fn is_compatible(buffer: &[u8]) -> bool {
     // this ensures that versionPTP in the header is 1
     (buffer.len() >= 2) && (buffer[0] == 0) && (buffer[1] == 1)
 }
 
-
 /// Type of message, used to differentiate low-delay and other messages.
 /// `Event` is low-delay.
-/// 
+///
 /// To avoid confusion with PTPv2 MessageType which is functionally equivalent
 /// to ControlField in PTPv1, PTPv1's messageType is called here PortType
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,7 +59,6 @@ impl TryFrom<u8> for PortType {
         }
     }
 }
-
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Message {
@@ -117,7 +119,9 @@ impl MessageBody {
         buffer: &[u8],
     ) -> Result<Self, super::WireFormatError> {
         let body = match message_type {
-            ControlField::Sync => MessageBody::Sync(SyncMessage::deserialize_content(*header, buffer)?),
+            ControlField::Sync => {
+                MessageBody::Sync(SyncMessage::deserialize_content(*header, buffer)?)
+            }
             ControlField::DelayReq => {
                 MessageBody::DelayReq(DelayReqMessage::deserialize_content(*header, buffer)?)
             }
@@ -126,10 +130,9 @@ impl MessageBody {
             }
             ControlField::DelayResp => {
                 MessageBody::DelayResp(DelayRespMessage::deserialize_content(buffer)?)
-            }
-            /* ControlField::Management => {
-                MessageBody::Management(ManagementMessage::deserialize_content(buffer)?)
-            } */
+            } /* ControlField::Management => {
+                  MessageBody::Management(ManagementMessage::deserialize_content(buffer)?)
+              } */
         };
         Ok(body)
     }
@@ -163,11 +166,7 @@ impl Message {
         let (header, rest) = buffer.split_at_mut(40);
         let (body, _tlv) = rest.split_at_mut(self.body.wire_size());
         self.header
-            .serialize_header(
-                self.body.content_type(),
-                self.body.wire_size(),
-                header,
-            )
+            .serialize_header(self.body.content_type(), self.body.wire_size(), header)
             .unwrap();
         self.body.serialize(body).unwrap();
         Ok(self.wire_size())
@@ -185,11 +184,8 @@ impl Message {
         let content_buffer = buffer
             .get(40..buffer.len())
             .ok_or(WireFormatError::BufferTooShort)?;
-        let body = MessageBody::deserialize(
-            header_data.control,
-            &header_data.header,
-            content_buffer,
-        )?;
+        let body =
+            MessageBody::deserialize(header_data.control, &header_data.header, content_buffer)?;
         Ok(Message {
             header: header_data.header,
             body,
@@ -213,15 +209,21 @@ impl Message {
                 epoch_number: 0, // FIXME
                 current_utc_offset: global.time_properties_ds.current_utc_offset.unwrap_or(0),
                 // FIXME: what if grandmaster is acquired via PTPv2?
-                grandmaster: global.parent_ds.grandmaster_v1.expect("parent_ds.grandmaster_v1 not filled but trying to send DelayReq"),
+                grandmaster: global
+                    .parent_ds
+                    .grandmaster_v1
+                    .expect("parent_ds.grandmaster_v1 not filled but trying to send DelayReq"),
                 sync_interval: 0x7f,
                 // TODO really? looks like Dante does it this way but is it correct?
-                local_clock_variance: global.default_ds.clock_quality.offset_scaled_log_variance as i16,
+                local_clock_variance: global.default_ds.clock_quality.offset_scaled_log_variance
+                    as i16,
                 local_steps_removed: global.current_ds.steps_removed,
                 local_clock_stratum: 255, // TODO but enough for slave-only
                 local_clock_identifier: *b"DFLT", // FIXME
                 parent_communication_technology: 1,
-                parent_uuid: global.parent_ds.parent_port_identity.clock_identity.0[0..6].try_into().unwrap(),
+                parent_uuid: global.parent_ds.parent_port_identity.clock_identity.0[0..6]
+                    .try_into()
+                    .unwrap(),
                 parent_port_field: global.parent_ds.parent_port_identity.port_number,
                 estimated_master_variance: 0,
                 estimated_master_drift: 0,

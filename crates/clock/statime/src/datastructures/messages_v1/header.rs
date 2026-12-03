@@ -30,9 +30,11 @@ impl Header {
         Self {
             version_ptp: 1,
             version_network: 1,
-            subdomain: [b'_', b'D', b'F', b'L', b'T', 0,0,0,0,0,0,0,0,0,0,0],
+            subdomain: [
+                b'_', b'D', b'F', b'L', b'T', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            ],
             source_communication_technology: 1,
-            source_uuid: [0,0,0,0,0,0],
+            source_uuid: [0, 0, 0, 0, 0, 0],
             source_port_id: 0,
             sequence_id: 0,
             leap59: false,
@@ -41,7 +43,7 @@ impl Header {
             ptp_assist: false,
             ptp_ext_sync: false,
             parent_stats: false,
-            ptp_sync_burst: false
+            ptp_sync_burst: false,
         }
     }
     pub(crate) fn wire_size(&self) -> usize {
@@ -55,7 +57,7 @@ impl Header {
     ) -> Result<(), WireFormatError> {
         let port_type = match control {
             ControlField::Sync | ControlField::DelayReq => PortType::Event,
-            _ => PortType::General
+            _ => PortType::General,
         };
         buffer[0..2].copy_from_slice(&self.version_ptp.to_be_bytes());
         buffer[2..4].copy_from_slice(&self.version_network.to_be_bytes());
@@ -101,7 +103,7 @@ impl Header {
                 ptp_assist: (buffer[35] & (1 << 3)) > 0,
                 ptp_ext_sync: (buffer[35] & (1 << 4)) > 0,
                 parent_stats: (buffer[35] & (1 << 5)) > 0,
-                ptp_sync_burst: (buffer[35] & (1 << 6)) > 0
+                ptp_sync_burst: (buffer[35] & (1 << 6)) > 0,
             },
             control: buffer[32].try_into()?,
             //message_length: buffer.len() - 40,

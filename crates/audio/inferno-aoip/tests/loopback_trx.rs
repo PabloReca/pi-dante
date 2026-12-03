@@ -105,7 +105,9 @@ fn compare_samples(a: &[AtomicSample], b: &[Sample]) -> bool {
 /// Position in the (looping) transmit buffer where `b` starts.
 fn find_samples_offset(a: &[AtomicSample], b: &[Sample]) -> Option<usize> {
   (0..a.len()).find(|&offset| {
-    b.iter().enumerate().all(|(i, v)| compare_samples(std::slice::from_ref(&a[(offset + i) % a.len()]), std::slice::from_ref(v)))
+    b.iter().enumerate().all(|(i, v)| {
+      compare_samples(std::slice::from_ref(&a[(offset + i) % a.len()]), std::slice::from_ref(v))
+    })
   })
 }
 
@@ -200,9 +202,11 @@ async fn test_loopback_trx() {
             compare_samples(std::slice::from_ref(&sent[(p + j) % BUF_SIZE]), &got[j..=j])
           });
           if !in_place {
-            let probe_end = got[j..].iter().position(|v| *v == 0).map_or(got.len(), |z| j + z).min(j + 32);
-            let found = find_samples_offset(sent, &got[j..probe_end])
-              .unwrap_or_else(|| panic!("channel {chi} received samples that were never sent: {:?}", &got[j..probe_end]));
+            let probe_end =
+              got[j..].iter().position(|v| *v == 0).map_or(got.len(), |z| j + z).min(j + 32);
+            let found = find_samples_offset(sent, &got[j..probe_end]).unwrap_or_else(|| {
+              panic!("channel {chi} received samples that were never sent: {:?}", &got[j..probe_end])
+            });
             if position[chi].is_some() {
               resyncs.fetch_add(1, Ordering::Relaxed);
             }

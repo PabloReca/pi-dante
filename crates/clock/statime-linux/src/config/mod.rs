@@ -39,7 +39,7 @@ impl<'de> Deserialize<'de> for SystemClockType {
             "MONOTONIC" => Ok(SystemClockType::Monotonic),
             "MONOTONIC_RAW" => Ok(SystemClockType::MonotonicRaw),
             "MONOTONIC_COARSE" => Ok(SystemClockType::MonotonicCoarse),
-            _ => Err(D::Error::custom("invalid system clock type"))
+            _ => Err(D::Error::custom("invalid system clock type")),
         }
     }
 }
@@ -235,7 +235,6 @@ pub enum DelayType {
     P2P,
 }
 
-
 #[derive(Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ProtocolVersion {
     PTPv1,
@@ -373,7 +372,7 @@ mod tests {
     use timestamped_socket::interface::InterfaceName;
 
     use crate::{
-        config::{SystemClockType, HardwareClock, ObservabilityConfig},
+        config::{HardwareClock, ObservabilityConfig, SystemClockType},
         tracing::LogLevel,
     };
 

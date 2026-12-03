@@ -8,11 +8,15 @@ use super::{
     foreign_master::{ForeignMasterList, MasterAnnouncement},
 };
 use crate::{
-    config::ClockIdentity, datastructures::{
+    config::ClockIdentity,
+    datastructures::{
         common::{PortIdentity, TimeInterval},
         datasets::InternalDefaultDS,
-        messages::{AnnounceMessage, Header}, messages_v1,
-    }, port::state::PortState, time::Duration
+        messages::{AnnounceMessage, Header},
+        messages_v1,
+    },
+    port::state::PortState,
+    time::Duration,
 };
 
 /// Object implementing the Best Master Clock Algorithm
@@ -218,7 +222,9 @@ impl<A: AcceptableMasterList> Bmca<A> {
         if PortIdentity::from_v1_header(&announce_message.header) != self.own_port_identity
             && self
                 .acceptable_master_list
-                .is_acceptable(ClockIdentity::from_mac_address(announce_message.header.source_uuid))
+                .is_acceptable(ClockIdentity::from_mac_address(
+                    announce_message.header.source_uuid,
+                ))
         {
             self.foreign_master_list.register_sync_v1_message(
                 header,
@@ -258,7 +264,9 @@ impl<A: AcceptableMasterList> Bmca<A> {
         if PortIdentity::from_v1_header(&announce_message.header) != self.own_port_identity
             && self
                 .acceptable_master_list
-                .is_acceptable(ClockIdentity::from_mac_address(announce_message.header.source_uuid))
+                .is_acceptable(ClockIdentity::from_mac_address(
+                    announce_message.header.source_uuid,
+                ))
         {
             self.foreign_master_list
                 .register_sync_v1_message(header, announce_message, age);
@@ -287,7 +295,7 @@ impl<A: AcceptableMasterList> Bmca<A> {
             match best.announcement {
                 MasterAnnouncement::PTPv2(message) => {
                     self.reregister_announce_message(&message.header, &message, best.age);
-                },
+                }
                 MasterAnnouncement::PTPv1(message) => {
                     self.reregister_sync_v1_message(&message.header, &message, best.age);
                 }
@@ -321,7 +329,8 @@ impl BestAnnounceMessage {
 
     fn compare_dataset(&self, other: &Self) -> DatasetOrdering {
         let data1 = ComparisonDataset::from_master_announcement(&self.announcement, &self.identity);
-        let data2 = ComparisonDataset::from_master_announcement(&other.announcement, &other.identity);
+        let data2 =
+            ComparisonDataset::from_master_announcement(&other.announcement, &other.identity);
 
         data1.compare(&data2)
     }

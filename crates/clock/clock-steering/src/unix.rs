@@ -18,7 +18,7 @@ impl UnixClock {
     pub fn from_clockid(clockid: libc::clockid_t) -> Self {
         Self {
             clock: clockid,
-            fd: None
+            fd: None,
         }
     }
 

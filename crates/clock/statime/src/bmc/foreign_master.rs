@@ -5,7 +5,8 @@ use arrayvec::ArrayVec;
 use crate::{
     datastructures::{
         common::{PortIdentity, TimeInterval},
-        messages::{AnnounceMessage, Header}, messages_v1,
+        messages::{AnnounceMessage, Header},
+        messages_v1,
     },
     time::Duration,
 };
@@ -258,11 +259,7 @@ impl ForeignMasterList {
             self.get_foreign_master_mut(PortIdentity::from_v1_header(&announce_message.header))
         {
             // Yes, so add the announce message to it
-            foreign_master.register_sync_v1_message(
-                *announce_message,
-                port_announce_interval,
-                age,
-            );
+            foreign_master.register_sync_v1_message(*announce_message, port_announce_interval, age);
         } else {
             // No, insert a new foreign master, if there is room in the array
             if self.foreign_masters.len() < MAX_FOREIGN_MASTERS {
