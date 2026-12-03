@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte'
   import { getHistory, type History, type State } from './api'
   import Chart from './Chart.svelte'
   import Logs from './Logs.svelte'
@@ -35,8 +36,10 @@
     const loop = async () => {
       while (!stopped) {
         try {
-          const since = history?.t.at(-1) ?? 0
-          history = merge(history, await getHistory(since))
+          // Untracked: reading it must not restart this loop every time it changes.
+          const since = untrack(() => history?.t.at(-1) ?? 0)
+          const add = await getHistory(since)
+          history = untrack(() => merge(history, add))
           failed = false
         } catch {
           failed = true
@@ -47,6 +50,27 @@
     loop()
     return () => (stopped = true)
   })
+
+  /** New events in each reading of a running count. The count starts again with the audio. */
+  const added = (v: (number | null)[]) =>
+    v.map((x, i) => {
+      const before = v[i - 1]
+      return x === null || before === null || before === undefined ? 0 : x >= before ? x - before : x
+    })
+  /** Adds events up in at most about 60 slots, so each bar can be seen. */
+  function slots(t: number[], series: number[][]) {
+    const size = Math.max(1, Math.ceil(((t.at(-1) ?? 0) - (t[0] ?? 0)) / 60))
+    const out = { t: [] as number[], values: series.map(() => [] as number[]) }
+    t.forEach((x, i) => {
+      const start = x - (x % size)
+      if (out.t.at(-1) !== start) {
+        out.t.push(start)
+        out.values.forEach((v) => v.push(0))
+      }
+      out.values.forEach((v, s) => (v[v.length - 1] += series[s][i]))
+    })
+    return out
+  }
 
   /** Only the chosen range. */
   let view = $derived.by(() => {
@@ -72,11 +96,13 @@
       delay: cut(h.delay_ns),
       driftIn: cut(h.drift_in_ppm),
       driftOut: cut(h.drift_out_ppm),
-      xruns: cut(h.xruns),
-      resyncs: cut(h.resyncs),
+      xruns: cut(added(h.xruns)),
+      resyncs: cut(added(h.resyncs)),
       undervoltage: cut(h.undervoltage).some(Boolean),
     }
   })
+
+  let events = $derived(slots(view.t, [view.xruns, view.resyncs]))
 
   const ns = (v: number) => clockTime(v * 2 ** 32)
   const pct = (v: number) => `${fixed(v, 0)} %`
@@ -127,9 +153,9 @@
     <Chart
       onzoom={zoom}
       title={t.usbEvents}
-      t={view.t}
-      lines={[{ label: t.xruns, color: C[3], steps: true }, { label: t.resyncs, color: C[2], steps: true }]}
-      values={[view.xruns, view.resyncs]}
+      t={events.t}
+      lines={[{ label: t.xruns, color: C[3], bars: -1 }, { label: t.resyncs, color: C[2], bars: 1 }]}
+      values={events.values}
       format={(v) => fixed(v, 0)}
       min={0}
       integer

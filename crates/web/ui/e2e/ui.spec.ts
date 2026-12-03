@@ -30,7 +30,8 @@ const history = () => {
   return {
     t, cores: [flat(10), flat(20)], temperature_c: flat(40), power_w: flat(2), memory_used: flat(2 ** 28),
     rx_bps: flat(1e6), tx_bps: flat(2e6), undervoltage: t.map((_, i) => i === 50), offset_ns: flat(100),
-    delay_ns: flat(900), drift_in_ppm: flat(-3), drift_out_ppm: flat(null), xruns: flat(1), resyncs: flat(2),
+    delay_ns: flat(900), drift_in_ppm: flat(-3), drift_out_ppm: flat(null), // Running counts: one dropout and two resyncs happen half-way.
+    xruns: t.map((_, i) => (i < 60 ? 5 : 6)), resyncs: t.map((_, i) => (i < 60 ? 7 : 9)),
   }
 }
 
@@ -137,6 +138,7 @@ test('charts are drawn from the history', async ({ page }) => {
   await expect(page.getByRole('figure', { name: 'Clock offset' }).locator('canvas')).toBeVisible()
   await expect(page.getByRole('figure', { name: 'Clock offset' })).toContainText('100 ns')
   await expect(page.getByRole('figure', { name: 'USB dropouts and resyncs' })).toContainText('Dropouts 1')
+  await expect(page.getByRole('figure', { name: 'USB dropouts and resyncs' })).toContainText('Resyncs 2')
   // A brief undervoltage within the range is flagged.
   await expect(page.locator('span').filter({ hasText: 'Low supply voltage' })).toBeVisible()
 })
@@ -293,6 +295,34 @@ test('the oscillator goes to all outputs or the chosen ones', async ({ page }) =
     { cmd: 'set_tone', on: true, channels: [2] },
     { cmd: 'set_tone', on: true, channels: [1, 2] },
   ])
+})
+
+test('in charts with several lines, each value is under its label', async ({ page }) => {
+  await open(page, () => {}, '#monitor')
+  const cpu = page.getByRole('figure', { name: 'Processor' })
+  const label = (await cpu.getByText('Core 1', { exact: true }).boundingBox())!
+  const value = (await cpu.getByText('20 %', { exact: true }).boundingBox())!
+  expect(value.y).toBeGreaterThanOrEqual(label.y + label.height - 1)
+  // All plots start at the same height, with one line or several.
+  const top = async (name: string) => {
+    const f = (await page.getByRole('figure', { name }).boundingBox())!
+    return (await page.getByRole('figure', { name }).locator('canvas').boundingBox())!.y - f.y
+  }
+  expect(await top('Processor')).toBe(await top('Temperature'))
+})
+
+test('every core is drawn when the page opens on Monitoring', async ({ page }) => {
+  await open(page, () => {}, '#monitor')
+  const canvas = page.getByRole('figure', { name: 'Processor' }).locator('canvas')
+  // Pixels of the second line's colour (#0d9488).
+  const drawn = () =>
+    canvas.evaluate((c: HTMLCanvasElement) => {
+      const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data
+      let n = 0
+      for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200 && Math.abs(d[i] - 13) < 12 && Math.abs(d[i + 1] - 148) < 12 && Math.abs(d[i + 2] - 136) < 12) n++
+      return n
+    })
+  await expect.poll(drawn).toBeGreaterThan(100)
 })
 
 test('logs: newest first, filtered by level, service and text', async ({ page }) => {
@@ -456,4 +486,12 @@ test.describe('Spanish', () => {
     await page.getByRole('tab', { name: 'Monitorización' }).click()
     await expect(page.getByText('39,5 °C')).toBeVisible()
   })
+})
+
+test('the history is asked for every two seconds, not nonstop', async ({ page }) => {
+  let calls = 0
+  page.on('request', (r) => r.url().includes('/api/history') && calls++)
+  await open(page)
+  await page.waitForTimeout(5000)
+  expect(calls).toBeLessThan(6)
 })

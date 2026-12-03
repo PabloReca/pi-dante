@@ -6,8 +6,8 @@
   interface Line {
     label: string
     color: string
-    /** Draw as steps, for counters. */
-    steps?: boolean
+    /** Draw as bars, for events: side by side, and the header adds them up. */
+    bars?: -1 | 1
   }
 
   let {
@@ -88,8 +88,9 @@
           label: l.label,
           stroke: l.color,
           width: 1.5,
-          fill: lines.length === 1 ? l.color + '22' : undefined,
-          paths: l.steps ? uPlot.paths.stepped!({ align: 1 }) : undefined,
+          paths: l.bars ? uPlot.paths.bars!({ size: [0.4, 12], align: l.bars }) : undefined,
+          fill: l.bars ? l.color : lines.length === 1 ? l.color + '22' : undefined,
+          points: l.bars ? { show: false } : undefined,
           spanGaps: false,
         })),
       ],
@@ -98,6 +99,11 @@
 
   $effect(() => {
     const data = [t, ...values] as uPlot.AlignedData
+    // The number of lines is only known with the first data: draw again when it changes.
+    if (plot && plot.series.length !== lines.length + 1) {
+      plot.destroy()
+      plot = null
+    }
     // Hidden (another tab): wait until there is a width.
     if (!plot && width > 0) plot = new uPlot(options(), data, box)
     else plot?.setData(data)
@@ -114,12 +120,16 @@
 </script>
 
 <figure class="m-0 min-w-0 rounded-lg border border-line bg-panel px-2.5 pt-2.5 pb-1" aria-label={title}>
-  <figcaption class="mx-1 mb-1 flex flex-wrap justify-between gap-2 text-sm text-muted">
+  <!-- Same height with one line or several, so the plots line up. -->
+  <figcaption class="mx-1 mb-1 flex min-h-9 flex-wrap items-start justify-between gap-2 text-sm text-muted">
     <span>{title}</span>
-    <span class="flex gap-3 font-semibold tabular-nums">
+    <span class="flex gap-4 text-right">
       {#each lines as l, i}
-        {@const v = last(values[i] ?? [])}
-        <span style:color={l.color}>{lines.length > 1 ? `${l.label} ` : ''}{v === null ? '–' : format(v)}</span>
+        {@const v = l.bars ? (values[i] ?? []).reduce<number>((sum, x) => sum + (x ?? 0), 0) : last(values[i] ?? [])}
+        <span class="flex flex-col leading-tight">
+          {#if lines.length > 1}<span class="text-[11px]">{l.label} </span>{/if}
+          <b class="font-semibold tabular-nums" style:color={l.color}>{v === null ? '–' : format(v)}</b>
+        </span>
       {/each}
     </span>
   </figcaption>
