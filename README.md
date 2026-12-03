@@ -12,7 +12,7 @@ Turn a Raspberry Pi 5 into a USB audio interface for audio-over-IP networks, com
 | USB audio, following the computer's clock | Tested with a virtual sound card, also 100 ppm off |
 | PTPv1 clock: leads while no other device does | Leads on a network without a leader and Dante Virtual Soundcard follows it; handing over to a real leader not tested yet |
 | Web UI and API: oscillator on all outputs or one, meters, monitoring charts and logs (last hour) | Tested in a browser and end to end |
-| Channels: 0 to 64 each way, over the network and over USB | 64x64 over USB to a Mac: the computer's 64 channels reach the network at their level and in order; back to the computer not tested yet. Network counts not tested with real Dante hardware yet |
+| Channels: 0 to 64 each way, over the network and over USB | 64x64 over USB to a Mac with Dante Virtual Soundcard, both ways: every channel at its level and in order, no cuts in 30 s. Not with Dante hardware, nor in long runs, yet |
 | PTPv1 clock (follower) | Starts and waits for a leader; not tested with one yet in this version |
 | USB-C to a Mac, Pi on PoE | Shows up as one sound card at 480 Mbit/s; audio not tested yet |
 | Real Dante hardware, Windows, long runs | **Not tested yet** |
@@ -21,7 +21,7 @@ Turn a Raspberry Pi 5 into a USB audio interface for audio-over-IP networks, com
 
 - **Clock status in Dante Controller.** Dante Controller shows no clock information for pi-dante: Inferno answers the conmon status block 0x8001 (port 8708) with an empty stub. Needs the block's format, captured from a real device or Dante Virtual Soundcard.
 - **Handing the clock over to a real Dante leader.** pi-dante leads when nobody else does and steps back for a better leader; tested with Dante Virtual Soundcard and between two Pis, not with Dante hardware.
-- **USB 64x64: the rest of the tests.** From the network back to the computer, long runs, and Windows (ASIO4ALL). Above 27 channels it needs pi-dante's kernel module, see `packaging/uac2`.
+- **USB 64x64: the rest of the tests.** Long runs and Windows (ASIO4ALL). Above 27 channels it needs pi-dante's kernel module, see `packaging/uac2`.
 - **Statime's `test_software_timestamping`** fails on kernel 7.2 (Podman's VM) over loopback; the clock works on the Pi's 6.18. Check on newer kernels.
 - **Major updates of vendored crates** (Inferno, Searchfire): rand 0.10, interprocess 2, binary_serde 2, thiserror 2, trust-dns to hickory.
 
