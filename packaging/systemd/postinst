@@ -4,4 +4,13 @@ if [ "$1" = configure ] && command -v dkms >/dev/null 2>&1; then
     dkms add pi-dante-uac2/1 >/dev/null 2>&1 || true
     dkms install pi-dante-uac2/1 >/dev/null 2>&1 || echo "pi-dante: could not build the one-clock USB audio module; the stock one stays in use" >&2
 fi
+# Before 0.5.0 clock, audio, web and USB were enabled one by one; now pi-dante.service starts them.
+if [ "$1" = configure ] && [ -n "$2" ] && dpkg --compare-versions "$2" lt 0.5.0~; then
+    W=/etc/systemd/system/multi-user.target.wants
+    rm -f "$W/pi-dante-clock.service" "$W/pi-dante-audio.service" "$W/pi-dante-web.service"
+    if [ -e "$W/pi-dante-usb.service" ]; then
+        rm -f "$W/pi-dante-usb.service" "$W/pi-dante-usb.path"
+        systemctl enable pi-dante-usb.service pi-dante-usb.path >/dev/null 2>&1 || true
+    fi
+fi
 #DEBHELPER#

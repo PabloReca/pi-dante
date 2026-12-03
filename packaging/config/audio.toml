@@ -1,4 +1,4 @@
-# pi-dante audio settings. Restart with: systemctl restart pi-dante-audio
+# pi-dante audio settings. Restart with: sudo systemctl restart pi-dante
 
 name = "pi-dante"
 interface = "eth0"

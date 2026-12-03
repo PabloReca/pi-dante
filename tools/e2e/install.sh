@@ -1,7 +1,10 @@
 #!/bin/bash
 # Install, reinstall and remove the package in a Debian 13 container running systemd.
+# Inside run, "! cmd" only fails the step as the last command (bash -e ignores negations).
+# With a second argument, first install that older package and upgrade from it.
 set -euo pipefail
 DEB=$(realpath "$1")
+OLD=${2:+$(realpath "$2")}
 docker build -q -t pi-dante-test - <<'D'
 FROM debian:trixie
 RUN apt-get update && apt-get install -y --no-install-recommends systemd systemd-sysv dbus iproute2 procps curl
@@ -11,19 +14,27 @@ CMD ["/sbin/init"]
 D
 docker rm -f pdt >/dev/null 2>&1 || true
 # The clock ignores the locally administered address Docker would choose.
-docker run -d --name pdt --mac-address 00:16:3e:00:00:01 --privileged --cgroupns=host --tmpfs /run --tmpfs /run/lock -v /sys/fs/cgroup:/sys/fs/cgroup:rw -v "$DEB":/pi-dante.deb:ro pi-dante-test >/dev/null
-trap 'docker exec pdt journalctl -u "pi-dante-*" --no-pager -n 40 || true; docker rm -f pdt >/dev/null' EXIT
+docker run -d --name pdt --mac-address 00:16:3e:00:00:01 --privileged --cgroupns=host --tmpfs /run --tmpfs /run/lock -v /sys/fs/cgroup:/sys/fs/cgroup:rw -v "$DEB":/pi-dante.deb:ro ${OLD:+-v "$OLD":/old.deb:ro} pi-dante-test >/dev/null
+trap 'docker exec pdt journalctl -u "pi-dante*" --no-pager -n 40 || true; docker rm -f pdt >/dev/null' EXIT
 run() { docker exec -e DEBIAN_FRONTEND=noninteractive pdt bash -ec "$1"; }
 for _ in $(seq 30); do docker exec pdt systemctl is-system-running 2>/dev/null | grep -qE 'running|degraded' && break; sleep 1; done
 
 run "systemctl is-system-running || true; cat /usr/sbin/policy-rc.d 2>/dev/null || true"
-run 'apt-get update -q >/dev/null; apt-get install -y -q /pi-dante.deb'
-run 'pi-dante --version; systemd-analyze verify /usr/lib/systemd/system/pi-dante-*.service'
+run 'apt-get update -q >/dev/null'
+if [ -n "$OLD" ]; then
+    echo "upgrade from $(run "dpkg-deb -f /old.deb Version"), with the USB sound card enabled"
+    run 'apt-get install -y -q /old.deb; mkdir -p /boot/firmware; touch /boot/firmware/config.txt; pi-dante usb enable; sleep 4'
+fi
+run 'apt-get install -y -q /pi-dante.deb'
+run 'pi-dante --version; systemd-analyze verify /usr/lib/systemd/system/pi-dante*.service /usr/lib/systemd/system/pi-dante-usb.path'
 run 'id pi-dante | grep -q audio'
-run 'systemctl is-enabled pi-dante-clock pi-dante-audio pi-dante-web'
+run 'systemctl is-enabled pi-dante'
+if [ -n "$OLD" ]; then
+    run 'test -z "$(ls /etc/systemd/system/multi-user.target.wants/ | grep pi-dante-)"; systemctl is-enabled pi-dante-usb pi-dante-usb.path; pi-dante usb disable'
+fi
 run '! systemctl is-enabled pi-dante-usb'
 sleep 8
-run 'systemctl is-active pi-dante-clock pi-dante-audio pi-dante-web'
+run 'systemctl is-active pi-dante pi-dante-clock pi-dante-audio pi-dante-web'
 echo "restarts: $(run 'systemctl show -p NRestarts --value pi-dante-clock pi-dante-audio' | xargs)"
 run 'test "$(systemctl show -p NRestarts --value pi-dante-clock)$(systemctl show -p NRestarts --value pi-dante-audio)" = 00'
 run 'ps -o user= -p $(systemctl show -p MainPID --value pi-dante-audio) | grep -q pi-dante'
@@ -51,6 +62,17 @@ sleep 6
 test "$OLD" != "$(run 'systemctl show -p MainPID --value pi-dante-audio')"
 run 'curl -fsS localhost/api/state | grep -q "\"mode\":\"tone\""'
 
+echo "one service for everything"
+pids() { run 'systemctl show -p MainPID --value pi-dante-clock pi-dante-audio pi-dante-web' | xargs; }
+BEFORE=$(pids)
+run 'systemctl restart pi-dante'
+sleep 2
+AFTER=$(pids)
+echo "$BEFORE -> $AFTER"
+for p in $AFTER; do case " $BEFORE " in *" $p "*) echo "not restarted: $p"; exit 1;; esac; done
+run 'systemctl stop pi-dante; ! systemctl is-active pi-dante-clock pi-dante-audio pi-dante-web'
+run 'systemctl start pi-dante; sleep 2; systemctl is-active pi-dante-clock pi-dante-audio pi-dante-web'
+
 echo "usb setting"
 run 'mkdir -p /boot/firmware; printf "arm_64bit=1\n" > /boot/firmware/config.txt; pi-dante usb enable; grep -q dr_mode=peripheral /boot/firmware/config.txt; systemctl is-enabled pi-dante-usb; pi-dante usb status'
 run 'pi-dante usb disable; test "$(cat /boot/firmware/config.txt)" = "arm_64bit=1"; ! systemctl is-enabled pi-dante-usb'
@@ -63,5 +85,5 @@ run 'sed -i "s/latency_ms = 10.0/latency_ms = 12.0/" /etc/pi-dante/audio.toml; a
 run 'systemctl is-active pi-dante-audio'
 
 echo "remove"
-run 'apt-get purge -y -q pi-dante; ! test -e /usr/bin/pi-dante; ! systemctl is-active pi-dante-audio pi-dante-clock pi-dante-web'
+run 'apt-get purge -y -q pi-dante; test ! -e /usr/bin/pi-dante; ! systemctl is-active pi-dante-audio pi-dante-clock pi-dante-web'
 echo "install test passed"

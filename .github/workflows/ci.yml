@@ -109,3 +109,7 @@ jobs:
       - run: sha256sum -c pi-dante_arm64.deb.sha256
       - name: Install, upgrade and remove on a clean Debian 13 with systemd
         run: tools/e2e/install.sh pi-dante_arm64.deb
+      - name: Upgrade from 0.4.0, the last release with one service per part
+        run: |
+          curl -fsSLo old.deb https://github.com/PabloReca/pi-dante/releases/download/v0.4.0/pi-dante_arm64.deb
+          tools/e2e/install.sh pi-dante_arm64.deb old.deb

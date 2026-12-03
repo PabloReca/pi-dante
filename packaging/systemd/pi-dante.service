@@ -1,0 +1,14 @@
+# The whole device: network clock, audio and web, plus the USB sound card when enabled.
+#   systemctl status|restart|stop pi-dante
+#   journalctl -u 'pi-dante*'
+[Unit]
+Description=pi-dante (network clock, audio, web and USB sound card)
+Wants=pi-dante-clock.service pi-dante-audio.service pi-dante-web.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=true
+ExecStart=/bin/true
+
+[Install]
+WantedBy=multi-user.target

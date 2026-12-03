@@ -1,12 +1,12 @@
 [Unit]
+PartOf=pi-dante.service
 Description=pi-dante USB sound card
 Before=pi-dante-audio.service
 
 [Service]
+# Builds (or rebuilds, when the channels change) the sound card and exits.
 Type=oneshot
-RemainAfterExit=true
 ExecStart=/usr/bin/pi-dante usb start
-ExecStop=/usr/bin/pi-dante usb stop
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=pi-dante.service

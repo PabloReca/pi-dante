@@ -30,7 +30,13 @@ Download `pi-dante_arm64.deb` from the [releases](https://github.com/PabloReca/p
 sudo apt install ./pi-dante_arm64.deb
 ```
 
-This starts `pi-dante-clock`, `pi-dante-audio` and `pi-dante-web`. Settings are in `/etc/pi-dante`.
+This starts `pi-dante`, one service with the network clock, audio and web inside (and the USB sound card when enabled). Settings are in `/etc/pi-dante`.
+
+```sh
+systemctl status pi-dante          # running?
+sudo systemctl restart pi-dante    # restart everything
+journalctl -u 'pi-dante*' -f       # logs, also in the web under Monitoring
+```
 
 Open `http://<address of the Pi>/`. It is read only until you set a password:
 

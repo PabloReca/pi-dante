@@ -3,7 +3,7 @@ Description=Rebuild the pi-dante USB sound card when its channels change
 
 [Path]
 PathChanged=/var/lib/pi-dante/channels.json
-Unit=pi-dante-usb-reload.service
+Unit=pi-dante-usb.service
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=pi-dante.service

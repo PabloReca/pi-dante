@@ -1,7 +1,7 @@
 [package]
 name = "pi-dante"
 description = "USB and network audio daemon for the Raspberry Pi"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 authors = ["PabloReca"]
@@ -56,10 +56,10 @@ assets = [
     ["../../../packaging/uac2/README.md", "usr/src/pi-dante-uac2-1/", "644"],
 ]
 systemd-units = [
-    { unit-name = "pi-dante-clock", unit-scripts = "../../../packaging/systemd", enable = true, start = true },
-    { unit-name = "pi-dante-audio", unit-scripts = "../../../packaging/systemd", enable = true, start = true },
-    { unit-name = "pi-dante-web", unit-scripts = "../../../packaging/systemd", enable = true, start = true },
-    { unit-name = "pi-dante-leader", unit-scripts = "../../../packaging/systemd", enable = false, start = false },
+    # One service to start, stop and restart everything; the others are part of it.
+    { unit-name = "pi-dante", unit-scripts = "../../../packaging/systemd", enable = true, start = true },
+    { unit-name = "pi-dante-clock", unit-scripts = "../../../packaging/systemd", enable = false, start = false },
+    { unit-name = "pi-dante-audio", unit-scripts = "../../../packaging/systemd", enable = false, start = false },
+    { unit-name = "pi-dante-web", unit-scripts = "../../../packaging/systemd", enable = false, start = false },
     { unit-name = "pi-dante-usb", unit-scripts = "../../../packaging/systemd", enable = false, start = false },
-    { unit-name = "pi-dante-usb-reload", unit-scripts = "../../../packaging/systemd", enable = false, start = false },
 ]

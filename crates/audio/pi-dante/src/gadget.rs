@@ -78,9 +78,8 @@ impl Gadget {
         let udc = self
             .controller()
             .ok_or("the USB port is not in peripheral mode: run 'pi-dante usb enable' and reboot")?;
-        if self.running() {
-            return Ok(());
-        }
+        // Rebuilt every time: the channel counts may have changed.
+        self.stop().map_err(|e| format!("cannot remove the old USB gadget: {e}"))?;
         self.build(serial, &udc).map_err(|e| {
             let _ = self.stop();
             format!("cannot create the USB gadget: {e}")
@@ -207,7 +206,8 @@ mod tests {
         );
         assert_eq!(read("functions/uac2.usb0/if_ctrl_name"), "pi-dante");
         assert!(g.running() && g.dir().join("configs/c.1/uac2.usb0").is_symlink());
-        g.start("123").unwrap();
+        // Starting again rebuilds it; a plain directory, unlike configfs, cannot be removed with its files.
+        assert!(g.start("123").unwrap_err().contains("cannot remove the old USB gadget"));
         fs::remove_dir_all(d).unwrap();
     }
 }

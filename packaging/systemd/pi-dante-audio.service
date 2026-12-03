@@ -1,4 +1,5 @@
 [Unit]
+PartOf=pi-dante.service
 Description=pi-dante network audio
 Wants=network-online.target pi-dante-clock.service
 After=network-online.target pi-dante-clock.service
@@ -22,6 +23,3 @@ NoNewPrivileges=true
 # Not "strict": the clock socket lives in /tmp.
 ProtectSystem=full
 ProtectHome=true
-
-[Install]
-WantedBy=multi-user.target
