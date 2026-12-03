@@ -28,20 +28,20 @@
 </script>
 
 <div class="flex w-8 flex-col items-center" role="meter" aria-label={label} aria-valuemin={FLOOR} aria-valuemax="0" aria-valuenow={db ?? FLOOR}>
-  <span class="mb-1 font-mono text-[10px] leading-none tabular-nums" style:color={hold === null ? '#6b6b73' : zoneColor(hold)}>{show(hold)}</span>
-  <span class="mb-1 h-1.5 w-3 rounded-[1px] {clipping ? 'bg-[#ff3b3b] shadow-[0_0_6px_#ff3b3b]' : 'bg-[#3a1414]'}" title="clip"></span>
+  <span class="mb-1 font-mono text-[10px] leading-none tabular-nums" style:color={hold === null ? 'var(--muted)' : zoneColor(hold)}>{show(hold)}</span>
+  <span class="mb-1 h-1.5 w-3 rounded-[1px] {clipping ? 'bg-[#ff3b3b] shadow-[0_0_6px_#ff3b3b]' : 'bg-[#f3d4d4]'}" title="clip"></span>
   <div class="relative h-48 w-3">
     <!-- Unlit segments show the zones faintly, like LEDs that are off. -->
-    <div class="absolute inset-0 opacity-[0.16]" style:background={gradient}></div>
+    <div class="absolute inset-0 opacity-[0.22]" style:background={gradient}></div>
     <div class="absolute inset-0 transition-[clip-path] duration-150 ease-out" style:background={gradient} style:clip-path="inset({100 - lit}% 0 0 0)"></div>
     <!-- Gaps between segments. -->
-    <div class="absolute inset-0 bg-[repeating-linear-gradient(to_top,transparent_0_3px,#141416_3px_4px)]"></div>
+    <div class="absolute inset-0 bg-[repeating-linear-gradient(to_top,transparent_0_3px,var(--panel)_3px_4px)]"></div>
     {#if hold !== null}
       <div class="absolute inset-x-0 h-0.5" style:bottom="calc({holdAt}% - 1px)" style:background={zoneColor(hold)}></div>
     {/if}
     {#each MARKS as m}
-      <span class="absolute -left-1 h-px w-1 bg-[#5c5c66]" style:bottom="{position(m) * 100}%"></span>
+      <span class="absolute -left-1 h-px w-1 bg-[#b4b4bc]" style:bottom="{position(m) * 100}%"></span>
     {/each}
   </div>
-  <span class="mt-1.5 font-mono text-[11px] leading-none text-[#d4d4d8] tabular-nums">{name}</span>
+  <span class="mt-1.5 font-mono text-[11px] leading-none text-ink tabular-nums">{name}</span>
 </div>

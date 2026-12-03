@@ -5,34 +5,26 @@
   import { MARKS, position } from './meterScale'
 
   let { audio }: { audio: Audio } = $props()
-  const BANK = 8
-
-  const banks = (list: Channel[]) =>
-    Array.from({ length: Math.ceil(list.length / BANK) }, (_, b) => ({ first: b * BANK, channels: list.slice(b * BANK, b * BANK + BANK) }))
 </script>
 
 {#snippet group(title: string, kind: string, list: Channel[])}
   <section class="card">
     <h2 class="card-title">{title}</h2>
     {#if list.length}
-      <div class="flex flex-wrap gap-3">
-        {#each banks(list) as bank}
-          <div
-            class="flex gap-0.5 rounded-md bg-[#141416] px-2.5 pt-2.5 pb-2 shadow-[inset_0_0_0_1px_#26262b]"
-            role="group"
-            aria-label="{title} {bank.first + 1}–{bank.first + bank.channels.length}"
-          >
-            <!-- Same height and offsets as the meters' bars. -->
-            <div class="relative mt-[24px] mb-[17px] h-48 w-6 font-mono text-[9px] text-[#8b8b94]" aria-hidden="true">
-              {#each MARKS as m}
-                <span class="absolute right-1 translate-y-1/2 tabular-nums" style:bottom="{position(m) * 100}%">{m === 0 ? '0' : String(m).replace('-', '−')}</span>
-              {/each}
-            </div>
-            {#each bank.channels as c}
-              <Meter db={c.peak_db} name={c.name} label="{kind} {c.name} {t.level}" />
+      <!-- All channels in one row; it scrolls sideways when it does not fit, the scale stays. -->
+      <div class="flex overflow-x-auto pb-1" role="group" aria-label="{title} 1–{list.length}">
+        <div class="sticky left-0 z-10 shrink-0 bg-panel pr-1">
+          <div class="relative mt-[24px] mb-[17px] h-48 w-7 font-mono text-[9px] text-muted" aria-hidden="true">
+            {#each MARKS as m}
+              <span class="absolute right-1 translate-y-1/2 tabular-nums" style:bottom="{position(m) * 100}%">{m === 0 ? '0' : String(m).replace('-', '−')}</span>
             {/each}
           </div>
-        {/each}
+        </div>
+        <div class="flex gap-0.5">
+          {#each list as c}
+            <Meter db={c.peak_db} name={c.name} label="{kind} {c.name} {t.level}" />
+          {/each}
+        </div>
       </div>
     {:else}
       <p class="text-muted">{t.noChannels}</p>

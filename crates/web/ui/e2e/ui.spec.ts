@@ -82,15 +82,15 @@ test('shows the audio status', async ({ page }) => {
   await expect(page.getByRole('meter')).toHaveCount(0)
 })
 
-test('meters are grouped in banks of eight', async ({ page }) => {
+test('meters are all in one row', async ({ page }) => {
   await open(page, (s) => {
     s.audio.rx = Array.from({ length: 20 }, (_, i) => ({ name: String(i + 1).padStart(2, '0'), peak_db: i ? null : -12.3 }))
     s.audio.tx = []
   }, '#meters')
   await expect(page.getByRole('meter', { name: 'Input 01 level' })).toHaveAttribute('aria-valuenow', '-12.3')
   await expect(page.getByRole('meter')).toHaveCount(20)
-  await expect(page.getByRole('group', { name: /Inputs from the network/ })).toHaveCount(3)
-  await expect(page.getByRole('group', { name: 'Inputs from the network 17–20' }).getByRole('meter')).toHaveCount(4)
+  await expect(page.getByRole('group', { name: /Inputs from the network/ })).toHaveCount(1)
+  await expect(page.getByRole('group', { name: 'Inputs from the network 1–20' }).getByRole('meter')).toHaveCount(20)
   await expect(page.getByText('No channels.').filter({ visible: true })).toBeVisible()
 })
 
