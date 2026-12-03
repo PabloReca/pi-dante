@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Drive two devices through the web API, then check that the tone made the round trip.
+"""Drive two devices through the web API: the oscillator, channel counts, routing shown but not changed.
 
 Routing is not changed from the web, so each device subscribes to the other in its settings file.
 
@@ -56,11 +56,11 @@ def until(what, f, seconds=40):
 
 
 def main():
-    for n, other, mode, pid, port in (("a", "b", "tone", 101, 14400), ("b", "a", "loopback", 102, 14500)):
+    for n, other, tone, pid, port in (("a", "b", "true", 101, 14400), ("b", "a", "false", 102, 14500)):
         (D / f"state-{n}").mkdir()
         subs = "".join(f'[[subscriptions]]\nrx = {i}\nchannel = "0{i}"\ndevice = "pdtest-{other}"\n' for i in (1, 2))
         (D / f"{n}.toml").write_text(
-            f'name = "pdtest-{n}"\ninterface = "{IFACE}"\nmode = "{mode}"\ntone_hz = 997.0\n'
+            f'name = "pdtest-{n}"\ninterface = "{IFACE}"\ndevice = ""\ntone = {tone}\ntone_hz = 997.0\n'
             f'clock_path = "{D}/clock"\ncontrol_socket = "{D}/{n}.sock"\nstate_dir = "{D}/state-{n}"\n'
             f'inferno = {{ PROCESS_ID = "{pid}", ALT_PORT = "{port}" }}\n{subs}')
     subprocess.run([BIN / "pi-dante", "set-password", "--file", D / "pw"], input="correct horse\n", text=True, check=True)
@@ -94,14 +94,19 @@ def main():
         until(f"{n} discovers {other}", lambda: find() == ["01", "02"])
     receiving = lambda n: all(c["source"]["state"] == "receiving" for c in api[n].audio()["rx"])
     until("both receive", lambda: receiving("a") and receiving("b"))
-    until("meters show the tone", lambda: all(abs(c["peak_db"] + 20) < 0.5 for n in api for c in api[n].audio()["rx"]))
-    time.sleep(10)
+    peaks = lambda n: [c["peak_db"] for c in api[n].audio()["rx"]]
+    until("b hears a's oscillator", lambda: all(abs(p + 20) < 0.5 for p in peaks("b")))
+    assert api["b"].audio()["tone"] == {"on": False, "hz": 997.0, "dbfs": -20.0}
+    until("a hears silence from b", lambda: peaks("a") == [None, None])
 
-    api["b"].ok({"cmd": "set_mode", "mode": "tone"})
-    until("mode change stops the service", lambda: b.poll() is not None)
-    assert b.returncode == 0, b.returncode
-    b = daemon("b")
-    until("new mode and sources survive a restart", lambda: api["b"].audio()["mode"] == "tone" and receiving("b"))
+    # The oscillator switches at once, without a restart.
+    api["b"].ok({"cmd": "set_tone", "on": True})
+    assert api["b"].audio()["tone"]["on"] is True
+    until("a hears b's oscillator", lambda: all(abs(p + 20) < 0.5 for p in peaks("a")), seconds=3)
+    time.sleep(8)
+    api["b"].ok({"cmd": "set_tone", "on": False})
+    until("and silence again", lambda: peaks("a") == [None, None], seconds=5)
+    assert b.poll() is None, "the oscillator must not restart the audio"
 
     api["b"].ok({"cmd": "set_channels", "rx": 2, "tx": 4})
     until("channel change stops the service", lambda: b.poll() is not None)

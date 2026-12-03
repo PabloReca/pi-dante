@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Computer -> USB device -> network -> loopback -> network -> USB device -> computer.
+"""Computer -> USB device (A) -> network -> recording on B, and B's oscillator -> network -> A -> computer.
 
 snd-aloop stands in for the USB gadget: what one side plays, the other captures, and its clock
 can be shifted. Usage (root): usb_loop.py <target/release> [interface] [ppm] [seconds] [stall_ms]
@@ -45,11 +45,11 @@ def check(x, name):
 
 def main():
     subprocess.run(["modprobe", "snd-aloop", "index=7", "id=Loop", "pcm_substreams=1"], check=True)
-    for n, mode, pid, port, other in (("a", "usb", 101, 14400, "b"), ("b", "loopback", 102, 14500, "a")):
+    for n, local, pid, port, other in (("a", 'device = "hw:Loop,0,0"', 101, 14400, "b"), ("b", f'device = ""\ntone = true\ntone_hz = {HZ}', 102, 14500, "a")):
         subs = ", ".join(f'{{ rx = {i}, channel = "0{i}", device = "pdtest-{other}" }}' for i in (1, 2))
         (D / f"{n}.toml").write_text(
-            f'name = "pdtest-{n}"\ninterface = "{IFACE}"\nmode = "{mode}"\nclock_path = "{D}/clock"\n'
-            f'control_socket = "{D}/{n}.sock"\nstate_dir = "{D}"\ndevice = "hw:Loop,0,0"\n'
+            f'name = "pdtest-{n}"\ninterface = "{IFACE}"\n{local}\nclock_path = "{D}/clock"\n'
+            f'control_socket = "{D}/{n}.sock"\nstate_dir = "{D}"\n'
             f'inferno = {{ PROCESS_ID = "{pid}", ALT_PORT = "{port}" }}\nsubscriptions = [{subs}]\n')
     frames = RATE * (SECONDS + 30)
     tone = array.array("i")
@@ -61,7 +61,7 @@ def main():
     raw = ["-t", "raw", "-f", "S32_LE", "-c", "2", "-r", str(RATE), "--period-size", "480", "--buffer-size", "4800"]
     start("clock", BIN / "pi-dante", "lab-clock", "--socket", D / "clock")
     time.sleep(1)
-    start("b", BIN / "pi-dante", "audio", "--config", D / "b.toml")
+    start("b", BIN / "pi-dante", "audio", "--config", D / "b.toml", "--record", D / "b.raw")
     a = start("a", BIN / "pi-dante", "audio", "--config", D / "a.toml")
     time.sleep(8)
     print(subprocess.run(["amixer", "-c", "Loop", "controls"], capture_output=True, text=True).stdout)
@@ -78,9 +78,17 @@ def main():
         a.send_signal(signal.SIGCONT)
     rec.wait(SECONDS + 60)
     assert a.poll() is None, "the daemon died"
-    x = array.array("i")
-    x.frombytes((D / "out.raw").read_bytes()[: -8] if (D / "out.raw").stat().st_size % 8 else (D / "out.raw").read_bytes())
-    ok = check(x[0::2], "left") & check(x[1::2], "right")
+    def frames(path):
+        x = array.array("i")
+        data = path.read_bytes()
+        x.frombytes(data[: len(data) // 8 * 8])
+        return x
+
+    # B's recording is read while the computer still plays, so it has no silence at the end.
+    to_net, to_computer = frames(D / "b.raw"), frames(D / "out.raw")
+    ok = True
+    for name, x in (("computer to network", to_net), ("network to computer", to_computer)):
+        ok &= check(x[0::2], f"{name}, left") & check(x[1::2], f"{name}, right")
     log = (D / "a.log").read_text()
     print("\n".join(l for l in log.splitlines() if "capture" in l or "playback" in l)[-2500:])
     assert ok

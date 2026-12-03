@@ -12,17 +12,6 @@ pub const CLOCK_SOCKET: &str = "/run/pi-dante/clock.sock";
 const MAX_MESSAGE: u64 = 256 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(3);
 
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum Mode {
-    /// Bridge the network and a local audio device.
-    Usb,
-    /// Send what is received back to the network.
-    Loopback,
-    /// Send a test tone.
-    Tone,
-}
-
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "cmd", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
@@ -36,9 +25,9 @@ pub enum Request {
     Unsubscribe {
         rx: usize,
     },
-    /// Takes effect by restarting the audio service.
-    SetMode {
-        mode: Mode,
+    /// Test tone on every transmit channel instead of the local device's audio. Immediate.
+    SetTone {
+        on: bool,
     },
     /// Receive and transmit channels, 0 to 64 each. Takes effect by restarting.
     SetChannels {
@@ -66,7 +55,7 @@ pub struct AudioStatus {
     #[serde(default)]
     pub max_usb_channels: usize,
     pub version: String,
-    pub mode: Mode,
+    pub tone: Tone,
     pub sample_rate: u32,
     pub latency_ms: f64,
     pub clock_ready: bool,
@@ -75,6 +64,13 @@ pub struct AudioStatus {
     pub tx: Vec<Channel>,
     pub usb: Option<Usb>,
     pub devices: Vec<Device>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Tone {
+    pub on: bool,
+    pub hz: f64,
+    pub dbfs: f64,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

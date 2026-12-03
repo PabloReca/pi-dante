@@ -4,20 +4,27 @@
 # With a second argument, first install that older package and upgrade from it.
 set -euo pipefail
 DEB=$(realpath "$1")
+# Podman locally, Docker on the CI runners.
+ENGINE=${ENGINE:-$(command -v podman >/dev/null && echo podman || echo docker)}
 OLD=${2:+$(realpath "$2")}
-docker build -q -t pi-dante-test - <<'D'
-FROM debian:trixie
+$ENGINE build -q -t pi-dante-test - <<'D'
+FROM docker.io/library/debian:trixie
 RUN apt-get update && apt-get install -y --no-install-recommends systemd systemd-sysv dbus iproute2 procps curl
 # The Docker image forbids starting services on install; real systems do not.
 RUN rm -f /usr/sbin/policy-rc.d
 CMD ["/sbin/init"]
 D
-docker rm -f pdt >/dev/null 2>&1 || true
+$ENGINE rm -f pdt >/dev/null 2>&1 || true
 # The clock ignores the locally administered address Docker would choose.
-docker run -d --name pdt --mac-address 00:16:3e:00:00:01 --privileged --cgroupns=host --tmpfs /run --tmpfs /run/lock -v /sys/fs/cgroup:/sys/fs/cgroup:rw -v "$DEB":/pi-dante.deb:ro ${OLD:+-v "$OLD":/old.deb:ro} pi-dante-test >/dev/null
-trap 'docker exec pdt journalctl -u "pi-dante*" --no-pager -n 40 || true; docker rm -f pdt >/dev/null' EXIT
-run() { docker exec -e DEBIAN_FRONTEND=noninteractive pdt bash -ec "$1"; }
-for _ in $(seq 30); do docker exec pdt systemctl is-system-running 2>/dev/null | grep -qE 'running|degraded' && break; sleep 1; done
+if [ "$ENGINE" = podman ]; then
+    SYSTEMD="--systemd=always"
+else
+    SYSTEMD="--cgroupns=host --tmpfs /run --tmpfs /run/lock -v /sys/fs/cgroup:/sys/fs/cgroup:rw"
+fi
+$ENGINE run -d --name pdt --mac-address 00:16:3e:00:00:01 --privileged $SYSTEMD -v "$DEB":/pi-dante.deb:ro ${OLD:+-v "$OLD":/old.deb:ro} pi-dante-test >/dev/null
+trap '$ENGINE exec pdt journalctl -u "pi-dante*" --no-pager -n 40 || true; $ENGINE rm -f pdt >/dev/null' EXIT
+run() { $ENGINE exec -e DEBIAN_FRONTEND=noninteractive pdt bash -ec "$1"; }
+for _ in $(seq 30); do $ENGINE exec pdt systemctl is-system-running 2>/dev/null | grep -qE 'running|degraded' && break; sleep 1; done
 
 run "systemctl is-system-running || true; cat /usr/sbin/policy-rc.d 2>/dev/null || true"
 run 'apt-get update -q >/dev/null'
@@ -69,10 +76,16 @@ run 'test "$(curl -s -o /dev/null -w "%{http_code}" -H "content-type: applicatio
 run 'echo "correct horse" | pi-dante set-password; stat -c "%a %U:%G" /etc/pi-dante/web-password | grep -qx "640 root:pi-dante"'
 run 'curl -fsS -c /root/c -H "content-type: application/json" -d "{\"password\":\"correct horse\"}" localhost/api/login'
 OLD=$(run 'systemctl show -p MainPID --value pi-dante-audio')
-run 'curl -fsS -b /root/c -H "content-type: application/json" -d "{\"cmd\":\"set_mode\",\"mode\":\"tone\"}" localhost/api/control'
+api() { run "curl -fsS -b /root/c -H 'content-type: application/json' -d '$1' localhost/api/control"; }
+echo "the oscillator switches without a restart"
+api '{"cmd":"set_tone","on":true}'
+run 'curl -fsS localhost/api/state | grep -q "\"tone\":{\"on\":true"'
+test "$OLD" = "$(run 'systemctl show -p MainPID --value pi-dante-audio')"
+echo "a restart from the web restarts the audio, with the oscillator off"
+api '{"cmd":"restart"}'
 sleep 6
 test "$OLD" != "$(run 'systemctl show -p MainPID --value pi-dante-audio')"
-run 'curl -fsS localhost/api/state | grep -q "\"mode\":\"tone\""'
+run 'curl -fsS localhost/api/state | grep -q "\"tone\":{\"on\":false"'
 
 echo "one service for everything"
 pids() { run 'systemctl show -p MainPID --value pi-dante-clock pi-dante-audio pi-dante-web' | xargs; }

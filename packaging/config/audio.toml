@@ -3,8 +3,11 @@
 name = "pi-dante"
 interface = "eth0"
 
-# "loopback": send received audio back (test). "tone": test tone. "usb": USB audio.
-mode = "loopback"
+# USB sound card (ALSA device); "" for network only.
+device = "hw:UAC2Gadget"
+# Oscillator: switched from the web; these set its frequency and level.
+tone_hz = 1000.0
+tone_dbfs = -20.0
 
 channels = 2
 latency_ms = 10.0

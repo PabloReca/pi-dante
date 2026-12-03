@@ -53,7 +53,7 @@ sudo pi-dante usb enable    # edits config.txt and keeps a backup
 sudo reboot
 ```
 
-Then choose the USB mode in the web interface and connect the USB-C port to the computer. `sudo pi-dante usb disable` undoes it.
+Then connect the USB-C port to the computer: the Pi bridges it to the network. The oscillator in the web sends a test tone instead, switched on and off at once. `sudo pi-dante usb disable` undoes it.
 
 The card shows up as one device named "pi-dante". That needs the one-clock kernel module the package builds with DKMS (`sudo apt install dkms linux-headers-rpi-2712` first, see `packaging/uac2`); without it the computer shows two devices.
 

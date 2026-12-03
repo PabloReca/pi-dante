@@ -16,14 +16,17 @@ use config::{Channels, Config, MAX_CHANNELS, MAX_USB_CHANNELS};
 use follow::follow;
 use inferno_aoip::device_server::{DeviceServer, ExternalBufferParameters, Sample, Settings, SubscriptionStatus};
 use log::{error, info, warn};
-use pi_dante_control::{AudioStatus, Channel, Mode, Request, Response, Source, SourceState, Stream, Usb};
+use pi_dante_control::{AudioStatus, Channel, Request, Response, Source, SourceState, Stream, Tone, Usb};
 use pi_dante_engine::MediaRing;
 use std::{
     fs::{self, File},
     io::{BufRead, BufWriter, IsTerminal, Write},
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock, RwLock},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, OnceLock, RwLock,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -231,7 +234,6 @@ fn set_password(file: &Path) -> Result<(), String> {
 #[cfg(target_os = "linux")]
 /// Returns whether another leader took over, rather than being told to stop.
 async fn lead(interface: String, clock_socket: PathBuf, status_socket: PathBuf) -> Result<bool, String> {
-    use std::sync::atomic::{AtomicBool, Ordering};
     let stop = Arc::new(AtomicBool::new(false));
     let options = pi_dante_leader::Options {
         interface,
@@ -379,20 +381,6 @@ struct Levels {
     tx: Vec<f64>,
 }
 
-/// Interleaved frames of `from` channels as `to` channels: extra ones dropped, missing ones silent.
-fn remap(block: &[i32], from: usize, to: usize) -> Vec<i32> {
-    if from == to {
-        return block.to_vec();
-    }
-    let frames = block.len().checked_div(from).unwrap_or(0);
-    let mut out = vec![0; frames * to];
-    for f in 0..frames {
-        let n = from.min(to);
-        out[f * to..f * to + n].copy_from_slice(&block[f * from..f * from + n]);
-    }
-    out
-}
-
 fn decibels(peak: f64) -> Option<f64> {
     (peak >= 1.0).then(|| 20.0 * (peak / i32::MAX as f64).log10())
 }
@@ -405,6 +393,8 @@ struct Daemon {
     levels: Arc<Mutex<Levels>>,
     capture: Arc<Mutex<Stream>>,
     playback: Arc<Mutex<Stream>>,
+    /// The oscillator replaces the local device's audio on every transmit channel.
+    tone: Arc<AtomicBool>,
     table: Arc<Mutex<discovery::Table>>,
     began: Instant,
 }
@@ -439,14 +429,18 @@ impl Daemon {
             max_channels: MAX_CHANNELS,
             max_usb_channels: MAX_USB_CHANNELS,
             version: env!("CARGO_PKG_VERSION").into(),
-            mode: self.config.mode,
+            tone: Tone {
+                on: self.tone.load(Ordering::Relaxed),
+                hz: self.config.tone_hz,
+                dbfs: self.config.tone_dbfs,
+            },
             sample_rate: SAMPLE_RATE,
             latency_ms: self.config.latency_ms,
             clock_ready: self.start.get().is_some(),
             uptime_s: self.began.elapsed().as_secs(),
             rx,
             tx: (0..info.tx_channels.len()).map(|i| channel(&info.tx_channels, i, &levels.tx)).collect(),
-            usb: (self.config.mode == Mode::Usb).then(|| Usb {
+            usb: self.config.usb().then(|| Usb {
                 capture: self.capture.lock().unwrap_or_else(PoisonError::into_inner).clone(),
                 playback: self.playback.lock().unwrap_or_else(PoisonError::into_inner).clone(),
             }),
@@ -498,10 +492,12 @@ impl Daemon {
                 }
                 Err(e) => fail(e),
             },
-            Request::SetMode { mode } => match self.config.counts().check(mode).and_then(|_| self.config.save_mode(mode)) {
-                Ok(()) => ok(true),
-                Err(e) => fail(e),
-            },
+            Request::SetTone { on } => {
+                if self.tone.swap(on, Ordering::Relaxed) != on {
+                    info!("oscillator {}", if on { "on" } else { "off" });
+                }
+                ok(false)
+            }
             Request::SetChannels { rx, tx } => match self.config.save_channels(Channels { rx, tx }) {
                 Ok(()) => ok(true),
                 Err(e) => fail(e),
@@ -545,12 +541,14 @@ async fn run(config: Config, record: Option<PathBuf>) {
     let capture = Arc::new(Mutex::new(Stream::default()));
     let playback = Arc::new(Mutex::new(Stream::default()));
     let levels = Arc::new(Mutex::new(Levels::default()));
+    let tone = Arc::new(AtomicBool::new(config.tone));
     let daemon = Daemon {
         server,
         start: start.clone(),
         levels: levels.clone(),
         capture: capture.clone(),
         playback: playback.clone(),
+        tone: tone.clone(),
         table,
         began: Instant::now(),
         config: config.clone(),
@@ -588,7 +586,18 @@ async fn run(config: Config, record: Option<PathBuf>) {
             let _ = rx_start.send(now);
             let _ = tx_start.send(now);
             info!("network clock ready");
-            start_audio(&daemon.server, &config, rx, tx, &start, &levels, &capture, &playback, record.clone());
+            start_audio(
+                &daemon.server,
+                &config,
+                rx,
+                tx,
+                &start,
+                &levels,
+                &capture,
+                &playback,
+                &tone,
+                record.clone(),
+            );
         }
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_millis(100)), if pending.is_some() => {}
@@ -628,6 +637,7 @@ fn start_audio(
     levels: &Arc<Mutex<Levels>>,
     capture: &Arc<Mutex<Stream>>,
     playback: &Arc<Mutex<Stream>>,
+    tone: &Arc<AtomicBool>,
     record: Option<PathBuf>,
 ) {
     for ring in [rx, tx] {
@@ -654,50 +664,51 @@ fn start_audio(
             l.tx = fall(&l.tx, tx.peaks(now, TX_LEAD));
         });
     }
-    match config.mode {
-        Mode::Tone => {
-            let (ring, clock, hz, ch) = (tx.clone(), Clock::new(server, start.clone()), config.tone_hz, config.tx_channels);
-            spawn("tone", true, move || {
-                let w = 2.0 * std::f64::consts::PI * hz / SAMPLE_RATE as f64;
-                follow(clock, TX_LEAD.wrapping_neg(), RING_FRAMES / 2, |from, to| {
-                    let block: Vec<i32> = (0..to.wrapping_sub(from))
-                        .flat_map(|i| {
-                            let s = ((w * from.wrapping_add(i) as f64).sin() * 0.1 * i32::MAX as f64) as i32;
-                            std::iter::repeat_n(s, ch)
-                        })
-                        .collect();
-                    ring.write(from, &block);
-                })
-            });
-        }
-        Mode::Loopback => {
-            let (input, output, clock) = (rx.clone(), tx.clone(), Clock::new(server, start.clone()));
-            spawn("loopback", true, move || {
-                let (ni, no) = (input.channels(), output.channels());
-                follow(clock, 96, RING_FRAMES / 2, |from, to| {
-                    let frames = to.wrapping_sub(from);
-                    let mut block = vec![0; frames * ni];
-                    input.take(from, &mut block);
-                    output.write(from.wrapping_add(TX_LEAD), &remap(&block, ni, no));
-                })
-            });
-        }
-        #[cfg(target_os = "linux")]
-        Mode::Usb => {
-            let latency = (config.latency_ms * SAMPLE_RATE as f64 / 1000.0) as usize;
-            let (d, c, r, s) = (config.device.clone(), Clock::new(server, start.clone()), tx.clone(), capture.clone());
-            if r.channels() > 0 {
-                spawn("capture", true, move || usb::capture(d, latency, c, r, s));
-            }
-            let (d, c, r, s) = (config.device.clone(), Clock::new(server, start.clone()), rx.clone(), playback.clone());
-            if r.channels() > 0 {
-                spawn("playback", true, move || usb::playback(d, latency, c, r, s));
-            }
-        }
-        #[cfg(not(target_os = "linux"))]
-        Mode::Usb => warn!("USB mode needs Linux"),
+    // Always running, so switching it on or off is immediate; it writes only while on.
+    if tx.channels() > 0 {
+        let (ring, clock, on, ch) = (tx.clone(), Clock::new(server, start.clone()), tone.clone(), config.tx_channels);
+        let (w, gain) = (
+            2.0 * std::f64::consts::PI * config.tone_hz / SAMPLE_RATE as f64,
+            10f64.powf(config.tone_dbfs / 20.0),
+        );
+        spawn("tone", true, move || {
+            follow(clock, TX_LEAD.wrapping_neg(), RING_FRAMES / 2, |from, to| {
+                if !on.load(Ordering::Relaxed) {
+                    return;
+                }
+                let block: Vec<i32> = (0..to.wrapping_sub(from))
+                    .flat_map(|i| {
+                        let s = ((w * from.wrapping_add(i) as f64).sin() * gain * i32::MAX as f64) as i32;
+                        std::iter::repeat_n(s, ch)
+                    })
+                    .collect();
+                ring.write(from, &block);
+            })
+        });
     }
-    if let (Some(path), false) = (record, config.mode == Mode::Loopback) {
+    #[cfg(target_os = "linux")]
+    if config.usb() {
+        let latency = (config.latency_ms * SAMPLE_RATE as f64 / 1000.0) as usize;
+        let (d, c, r, s, t) = (
+            config.device.clone(),
+            Clock::new(server, start.clone()),
+            tx.clone(),
+            capture.clone(),
+            tone.clone(),
+        );
+        if r.channels() > 0 {
+            spawn("capture", true, move || usb::capture(d, latency, c, r, s, t));
+        }
+        let (d, c, r, s) = (config.device.clone(), Clock::new(server, start.clone()), rx.clone(), playback.clone());
+        if r.channels() > 0 {
+            spawn("playback", true, move || usb::playback(d, latency, c, r, s));
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    if config.usb() {
+        warn!("the USB sound card needs Linux");
+    }
+    if let Some(path) = record {
         let (ring, clock) = (rx.clone(), Clock::new(server, start.clone()));
         let mut file = match File::create(&path) {
             Ok(f) => BufWriter::new(f),

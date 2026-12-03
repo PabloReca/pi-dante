@@ -15,7 +15,7 @@ One binary with a subcommand for each service, so one can fail without stopping 
 - **`pi-dante clock --auto-lead`** follows the network clock and, after 15 s without a leader, runs **`pi-dante lead`** instead: it gives a PTPv1 clock and stops when a better leader appears (any real device, or a pi-dante with a lower MAC address).
 - **`pi-dante usb`** creates the USB sound card and switches the port to peripheral mode.
 
-Reading the state is open; changes need the password. Sources are saved by Inferno. A mode chosen in the web is saved in `/var/lib/pi-dante` and wins over `audio.toml`.
+Reading the state is open; changes need the password. Sources are saved by Inferno. Channel counts chosen in the web are saved in `/var/lib/pi-dante` and win over `audio.toml`. The oscillator switch takes effect at once and is not kept across restarts.
 
 The local device and the network have different clocks. `crates/audio/engine` measures the drift and resamples to follow it. It does no I/O, so it is tested by simulation.
 

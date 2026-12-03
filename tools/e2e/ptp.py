@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Two network namespaces as two machines: one gives the PTPv1 clock, the other follows it with
-the normal clock service, and a tone goes there and back. Usage (root): ptp.py <target/release>
+the normal clock service, and a tone goes from one to the other. Usage (root): ptp.py <target/release>
 """
 import array, json, math, os, pathlib, socket, subprocess, sys, tempfile, time
 
@@ -67,10 +67,11 @@ def main():
     print(f"offset: worst {max(map(abs, offsets)) / 1000:.1f} us")
     assert max(map(abs, offsets)) < 300_000, offsets
 
-    for i, mode, other in ((1, "tone", 2), (2, "loopback", 1)):
+    # 2 sends its oscillator, 1 records it: the audio follows the network clock across machines.
+    for i, tone, other in ((1, "false", 2), (2, "true", 1)):
         subs = ", ".join(f'{{ rx = {c}, channel = "0{c}", device = "pt-{other}" }}' for c in (1, 2))
         (D / f"a{i}.toml").write_text(
-            f'name = "pt-{i}"\ninterface = "pdv{i}"\nmode = "{mode}"\ntone_hz = 997.0\nclock_path = "{D}/c{i}"\n'
+            f'name = "pt-{i}"\ninterface = "pdv{i}"\ndevice = ""\ntone = {tone}\ntone_hz = 997.0\nclock_path = "{D}/c{i}"\n'
             f'control_socket = "{D}/a{i}.sock"\nstate_dir = "{D}/pd{i}"\nsubscriptions = [{subs}]\n')
     start("a1", "pd1", "audio", "--config", D / "a1.toml", "--record", D / "rx.raw")
     start("a2", "pd2", "audio", "--config", D / "a2.toml")
@@ -85,7 +86,7 @@ def main():
     x.frombytes(raw[: len(raw) // 8 * 8])
     left = x[0::2]
     first = next((i for i, v in enumerate(left) if abs(v) > 1e6), None)
-    assert first is not None, "no tone came back"
+    assert first is not None, "no tone arrived"
     s = left[first + 48000 * 3 : first + 48000 * 28]
     peak, k = max(map(abs, s)), 2 * math.cos(2 * math.pi * 997 / 48000)
     bad = [i for i in range(1, len(s) - 1) if abs(s[i + 1] + s[i - 1] - k * s[i]) > peak * 1e-3]

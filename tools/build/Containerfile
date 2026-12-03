@@ -1,0 +1,11 @@
+# Build and test environment for the Pi: Debian 13 (Raspberry Pi OS's base), arm64, latest stable Rust.
+#   podman build --platform linux/arm64 -t pi-dante-build tools/build
+#   tools/build/run.sh 'cargo test --workspace --locked'
+FROM docker.io/library/debian:trixie
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends build-essential pkg-config libasound2-dev libclang-dev clang mold curl ca-certificates git dpkg-dev python3 \
+ && rm -rf /var/lib/apt/lists/*
+ENV PATH=/root/.cargo/bin:$PATH
+RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --component rustfmt,clippy
+RUN cargo install cargo-deb --locked
+WORKDIR /src
