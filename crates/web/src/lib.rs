@@ -1,5 +1,6 @@
 //! HTTP API and web UI. Reading is open; changing anything needs the password.
 
+use std::sync::PoisonError;
 pub mod auth;
 pub mod history;
 pub mod system;
@@ -145,7 +146,7 @@ async fn history(State(app): Shared, uri: Uri) -> Json<Value> {
         .split('&')
         .find_map(|kv| kv.strip_prefix("since=")?.parse().ok())
         .unwrap_or(0);
-    Json(app.history.lock().unwrap().columns(since))
+    Json(app.history.lock().unwrap_or_else(PoisonError::into_inner).columns(since))
 }
 
 /// Take a reading every second for the charts.
@@ -157,7 +158,7 @@ async fn sample(app: Arc<App>) {
         let (system, audio, clock) = snapshot(&app).await;
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let point = history::Point::new(now, &system, audio.as_ref(), clock.as_ref());
-        app.history.lock().unwrap().push(point);
+        app.history.lock().unwrap_or_else(PoisonError::into_inner).push(point);
     }
 }
 
@@ -348,7 +349,7 @@ mod tests {
         let (s2, path) = (seen.clone(), e.audio.clone());
         tokio::spawn(async move {
             control::serve(&path, move |r| {
-                s2.lock().unwrap().push(r.clone());
+                s2.lock().unwrap_or_else(PoisonError::into_inner).push(r.clone());
                 async move {
                     let error = matches!(r, Request::SetChannels { rx: 99, .. }).then(|| "too many channels".to_owned());
                     control::Response { error, status: None }
@@ -371,7 +372,7 @@ mod tests {
         }
         let (s, ..) = send(&e.app, "POST", "/api/control", &c, r#"{"cmd":"format_disk"}"#).await;
         assert_eq!(s, 422);
-        assert_eq!(seen.lock().unwrap().len(), 2);
+        assert_eq!(seen.lock().unwrap_or_else(PoisonError::into_inner).len(), 2);
         send(&e.app, "POST", "/api/logout", &c, "").await;
         let (s, ..) = send(&e.app, "POST", "/api/control", &c, r#"{"cmd":"restart"}"#).await;
         assert_eq!(s, 401);

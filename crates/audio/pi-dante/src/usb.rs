@@ -9,6 +9,7 @@ use crate::{
 use log::{info, warn};
 use pi_dante_control::Stream;
 use pi_dante_engine::{Config, DeviceToNet, MediaRing, NetToDevice};
+use std::sync::PoisonError;
 use std::{
     sync::{Arc, Mutex},
     thread::sleep,
@@ -34,7 +35,7 @@ fn forever(what: &str, stats: &Stats, mut session: impl FnMut() -> Result<(), St
     let mut last = String::new();
     loop {
         if let Err(e) = session() {
-            *stats.lock().unwrap() = Stream::default();
+            *stats.lock().unwrap_or_else(PoisonError::into_inner) = Stream::default();
             if e != last {
                 warn!("{what}: {e}; retrying");
                 last = e;
@@ -67,7 +68,7 @@ pub fn capture(device: String, latency: usize, mut clock: Clock, ring: Arc<Media
         };
         let mut last = Instant::now();
         loop {
-            *stats.lock().unwrap() = s.clone();
+            *stats.lock().unwrap_or_else(PoisonError::into_inner) = s.clone();
             let step = pcm
                 .wait(200)
                 .and_then(|ready| if ready { pcm.read(&mut buf).map(Some) } else { Ok(None) });
@@ -133,7 +134,7 @@ pub fn playback(device: String, latency: usize, mut clock: Clock, ring: Arc<Medi
         let mut last = Instant::now();
         let mut stalled = Instant::now();
         loop {
-            *stats.lock().unwrap() = s.clone();
+            *stats.lock().unwrap_or_else(PoisonError::into_inner) = s.clone();
             let available = match pcm.available() {
                 Ok(n) => n,
                 Err(e) if e.is_xrun() => {

@@ -5,6 +5,7 @@ use argon2::{
     Argon2,
 };
 use rand::RngCore;
+use std::sync::PoisonError;
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -67,7 +68,7 @@ impl Auth {
     pub fn login(&self, password: &str) -> Login {
         let Some(stored) = self.stored() else { return Login::Disabled };
         // Held while hashing, so guesses cannot run in parallel.
-        let mut failures = self.failures.lock().unwrap();
+        let mut failures = self.failures.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(until) = failures.1 {
             if Instant::now() < until {
                 return Login::Locked;
@@ -86,7 +87,7 @@ impl Auth {
         let mut bytes = [0u8; 32];
         rand::rngs::OsRng.fill_bytes(&mut bytes);
         let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-        let mut sessions = self.sessions.lock().unwrap();
+        let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
         sessions.retain(|_, t| t.elapsed() < SESSION);
         if sessions.len() >= MAX_SESSIONS {
             sessions.clear();
@@ -96,11 +97,17 @@ impl Auth {
     }
 
     pub fn valid(&self, token: &str) -> bool {
-        self.password_set() && self.sessions.lock().unwrap().get(token).is_some_and(|t| t.elapsed() < SESSION)
+        self.password_set()
+            && self
+                .sessions
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(token)
+                .is_some_and(|t| t.elapsed() < SESSION)
     }
 
     pub fn logout(&self, token: &str) {
-        self.sessions.lock().unwrap().remove(token);
+        self.sessions.lock().unwrap_or_else(PoisonError::into_inner).remove(token);
     }
 }
 

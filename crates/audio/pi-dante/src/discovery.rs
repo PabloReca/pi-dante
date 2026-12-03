@@ -6,6 +6,7 @@ use searchfire::{
     dns::rr::RData,
     net::{IpVersion, TargetInterface},
 };
+use std::sync::PoisonError;
 use std::{
     collections::BTreeMap,
     net::Ipv4Addr,
@@ -90,7 +91,10 @@ pub fn start(address: Ipv4Addr, table: Arc<Mutex<Table>>) -> Result<DiscoveryHan
                 .flat_map(|t| t.txt_data().iter().map(|b| String::from_utf8_lossy(b).into_owned()).collect::<Vec<_>>())
                 .collect();
             let id = txt.iter().find_map(|t| t.strip_prefix("id=")?.parse().ok());
-            table.lock().unwrap().add(label, id, txt.iter().any(|t| t == "default"));
+            table
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .add(label, id, txt.iter().any(|t| t == "default"));
         }
     }))
 }

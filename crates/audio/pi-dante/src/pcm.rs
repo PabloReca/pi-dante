@@ -54,7 +54,10 @@ impl Pcm {
         let stream = if capture { SND_PCM_STREAM_CAPTURE } else { SND_PCM_STREAM_PLAYBACK };
         let mut handle = std::ptr::null_mut();
         unsafe {
-            check(snd_pcm_open(&mut handle, name.as_ptr(), stream, SND_PCM_NONBLOCK as i32) as i64, "open")?;
+            // The constant's type differs between alsa-sys builds.
+            #[allow(clippy::unnecessary_cast)]
+            let mode = SND_PCM_NONBLOCK as i32;
+            check(snd_pcm_open(&mut handle, name.as_ptr(), stream, mode) as i64, "open")?;
             let mut pcm = Pcm { handle, channels, buffer };
             let mut hw = std::ptr::null_mut();
             check(snd_pcm_hw_params_malloc(&mut hw) as i64, "hw params")?;

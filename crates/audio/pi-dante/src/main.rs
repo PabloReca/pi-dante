@@ -1,3 +1,4 @@
+use std::sync::PoisonError;
 mod clock;
 mod config;
 mod discovery;
@@ -13,7 +14,7 @@ use clock::{Clock, SAMPLE_RATE};
 use config::{Channels, Config, MAX_CHANNELS, MAX_USB_CHANNELS};
 use follow::follow;
 use inferno_aoip::device_server::{DeviceServer, ExternalBufferParameters, Sample, Settings, SubscriptionStatus};
-use log::{info, warn};
+use log::{error, info, warn};
 use pi_dante_control::{AudioStatus, Channel, Mode, Request, Response, Source, SourceState, Stream, Usb};
 use pi_dante_engine::MediaRing;
 use std::{
@@ -381,7 +382,7 @@ fn remap(block: &[i32], from: usize, to: usize) -> Vec<i32> {
     if from == to {
         return block.to_vec();
     }
-    let frames = if from == 0 { 0 } else { block.len() / from };
+    let frames = block.len().checked_div(from).unwrap_or(0);
     let mut out = vec![0; frames * to];
     for f in 0..frames {
         let n = from.min(to);
@@ -408,10 +409,10 @@ struct Daemon {
 
 impl Daemon {
     fn status(&self) -> AudioStatus {
-        let levels = self.levels.lock().unwrap();
+        let levels = self.levels.lock().unwrap_or_else(PoisonError::into_inner);
         let info = &self.server.self_info;
         let channel = |names: &[inferno_aoip::device_info::Channel], i: usize, peaks: &[f64]| Channel {
-            name: names[i].friendly_name.read().unwrap().clone(),
+            name: names[i].friendly_name.read().unwrap_or_else(PoisonError::into_inner).clone(),
             peak_db: peaks.get(i).and_then(|p| decibels(*p)),
             source: None,
         };
@@ -444,10 +445,10 @@ impl Daemon {
             rx,
             tx: (0..info.tx_channels.len()).map(|i| channel(&info.tx_channels, i, &levels.tx)).collect(),
             usb: (self.config.mode == Mode::Usb).then(|| Usb {
-                capture: self.capture.lock().unwrap().clone(),
-                playback: self.playback.lock().unwrap().clone(),
+                capture: self.capture.lock().unwrap_or_else(PoisonError::into_inner).clone(),
+                playback: self.playback.lock().unwrap_or_else(PoisonError::into_inner).clone(),
             }),
-            devices: self.table.lock().unwrap().devices(&self.config.name),
+            devices: self.table.lock().unwrap_or_else(PoisonError::into_inner).devices(&self.config.name),
         }
     }
 
@@ -610,7 +611,7 @@ async fn run(config: Config, record: Option<PathBuf>) {
         // Nothing is running yet, and the receiver cannot stop before it starts.
         std::process::exit(0);
     }
-    *valid.write().unwrap() = false;
+    *valid.write().unwrap_or_else(PoisonError::into_inner) = false;
     daemon.server.shutdown().await;
     drop(discovery);
 }
@@ -640,7 +641,7 @@ fn start_audio(
         spawn("levels", false, move || loop {
             thread::sleep(LEVEL_INTERVAL);
             let Some(now) = clock.position() else { continue };
-            let mut l = levels.lock().unwrap();
+            let mut l = levels.lock().unwrap_or_else(PoisonError::into_inner);
             let fall = |old: &[f64], new: Vec<u32>| -> Vec<f64> {
                 new.iter()
                     .enumerate()
@@ -660,7 +661,7 @@ fn start_audio(
                     let block: Vec<i32> = (0..to.wrapping_sub(from))
                         .flat_map(|i| {
                             let s = ((w * from.wrapping_add(i) as f64).sin() * 0.1 * i32::MAX as f64) as i32;
-                            std::iter::repeat(s).take(ch)
+                            std::iter::repeat_n(s, ch)
                         })
                         .collect();
                     ring.write(from, &block);
@@ -696,7 +697,13 @@ fn start_audio(
     }
     if let (Some(path), false) = (record, config.mode == Mode::Loopback) {
         let (ring, clock) = (rx.clone(), Clock::new(server, start.clone()));
-        let mut file = BufWriter::new(File::create(&path).expect("cannot create the recording"));
+        let mut file = match File::create(&path) {
+            Ok(f) => BufWriter::new(f),
+            Err(e) => {
+                error!("cannot create the recording {}: {e}", path.display());
+                return;
+            }
+        };
         spawn("record", false, move || {
             follow(clock, 480, RING_FRAMES / 2, |from, to| {
                 let mut block = vec![0; to.wrapping_sub(from) * ring.channels()];
