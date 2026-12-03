@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Drive two devices only through the web API, then check that the tone made the round trip.
+"""Drive two devices through the web API, then check that the tone made the round trip.
+
+Routing is not changed from the web, so each device subscribes to the other in its settings file.
 
 Usage: api_loop.py <target/release> [interface]. Uses a simulated clock.
 """
@@ -54,12 +56,13 @@ def until(what, f, seconds=40):
 
 
 def main():
-    for n, mode, pid, port in (("a", "tone", 101, 14400), ("b", "loopback", 102, 14500)):
+    for n, other, mode, pid, port in (("a", "b", "tone", 101, 14400), ("b", "a", "loopback", 102, 14500)):
         (D / f"state-{n}").mkdir()
+        subs = "".join(f'[[subscriptions]]\nrx = {i}\nchannel = "0{i}"\ndevice = "pdtest-{other}"\n' for i in (1, 2))
         (D / f"{n}.toml").write_text(
             f'name = "pdtest-{n}"\ninterface = "{IFACE}"\nmode = "{mode}"\ntone_hz = 997.0\n'
             f'clock_path = "{D}/clock"\ncontrol_socket = "{D}/{n}.sock"\nstate_dir = "{D}/state-{n}"\n'
-            f'inferno = {{ PROCESS_ID = "{pid}", ALT_PORT = "{port}" }}\n')
+            f'inferno = {{ PROCESS_ID = "{pid}", ALT_PORT = "{port}" }}\n{subs}')
     subprocess.run([BIN / "pi-dante", "set-password", "--file", D / "pw"], input="correct horse\n", text=True, check=True)
 
     def daemon(n):
@@ -80,28 +83,31 @@ def main():
     assert api["a"].call("/api/control", {"cmd": "restart"})[0] == 401
     for x in api.values():
         assert x.call("/api/login", {"password": "correct horse"})[0] == 200
-    assert api["a"].call("/api/control", {"cmd": "subscribe", "rx": 3, "channel": "01", "device": "x"})[0] == 400
+    # Routing is shown, not changed, from the web.
+    assert api["a"].call("/api/control", {"cmd": "subscribe", "rx": 1, "channel": "01", "device": "x"})[0] == 403
+    assert api["a"].call("/api/control", {"cmd": "unsubscribe", "rx": 1})[0] == 403
+    assert api["a"].call("/api/control", {"cmd": "set_channels", "rx": 65, "tx": 2})[0] == 400
+    assert [c["name"] for c in api["a"].audio()["tx"]] == ["01", "02"]
 
     for n, other in (("a", "pdtest-b"), ("b", "pdtest-a")):
         find = lambda: next((d["channels"] for d in api[n].audio()["devices"] if d["name"] == other), [])
-        until(f"{n} discovers {other}", lambda: len(find()) == 2)
-        print("   channels:", find())
-        for i, channel in enumerate(find()):
-            api[n].ok({"cmd": "subscribe", "rx": i + 1, "channel": channel, "device": other})
+        until(f"{n} discovers {other}", lambda: find() == ["01", "02"])
     receiving = lambda n: all(c["source"]["state"] == "receiving" for c in api[n].audio()["rx"])
     until("both receive", lambda: receiving("a") and receiving("b"))
     until("meters show the tone", lambda: all(abs(c["peak_db"] + 20) < 0.5 for n in api for c in api[n].audio()["rx"]))
     time.sleep(10)
 
-    api["a"].ok({"cmd": "unsubscribe", "rx": 2})
-    until("unsubscribe", lambda: api["a"].audio()["rx"][1].get("source") is None)
-    until("unsubscribed input is silent", lambda: api["a"].audio()["rx"][1]["peak_db"] is None or api["a"].audio()["rx"][1]["peak_db"] < -100)
-
     api["b"].ok({"cmd": "set_mode", "mode": "tone"})
     until("mode change stops the service", lambda: b.poll() is not None)
     assert b.returncode == 0, b.returncode
+    b = daemon("b")
+    until("new mode and sources survive a restart", lambda: api["b"].audio()["mode"] == "tone" and receiving("b"))
+
+    api["b"].ok({"cmd": "set_channels", "rx": 2, "tx": 4})
+    until("channel change stops the service", lambda: b.poll() is not None)
     daemon("b")
-    until("new mode and saved sources survive a restart", lambda: api["b"].audio()["mode"] == "tone" and receiving("b"))
+    until("new channel counts after the restart", lambda: [len(api["b"].audio()[k]) for k in ("rx", "tx")] == [2, 4] and receiving("b"))
+    assert [c["name"] for c in api["b"].audio()["tx"]] == ["01", "02", "03", "04"]
 
     x = array.array("i")
     x.frombytes((D / "rx.raw").read_bytes()[:-8 & -8])
