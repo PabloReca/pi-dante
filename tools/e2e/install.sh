@@ -53,6 +53,18 @@ assert s["clock"]["port_state"] == "Listening", s["clock"]
 assert s["system"]["cores"] and s["system"]["memory"] and s["system"]["network"]
 assert s["auth"] == {"password_set": False, "logged_in": False}
 P
+echo "logs: JSON lines from the journal, read by the web as its own user"
+run 'journalctl -u pi-dante-audio -o cat | grep -q "^{\"level\":\"INFO\""'
+LOGS=$(run 'curl -fsS "localhost/api/logs?since=0&limit=500"')
+python3 - "$LOGS" <<'P'
+import json, sys
+lines = json.loads(sys.argv[1])["lines"]
+services = {l["service"] for l in lines}
+assert {"audio", "clock", "web"} <= services, services
+assert any(l["target"].startswith("statime") for l in lines), "clock follower lines"
+assert any(l["target"] == "systemd" for l in lines), "systemd lines"
+assert all(l["level"] in ("error", "warn", "info", "debug", "trace") for l in lines)
+P
 run 'test "$(curl -s -o /dev/null -w "%{http_code}" -H "content-type: application/json" -d "{\"cmd\":\"restart\"}" localhost/api/control)" = 401'
 run 'echo "correct horse" | pi-dante set-password; stat -c "%a %U:%G" /etc/pi-dante/web-password | grep -qx "640 root:pi-dante"'
 run 'curl -fsS -c /root/c -H "content-type: application/json" -d "{\"password\":\"correct horse\"}" localhost/api/login'

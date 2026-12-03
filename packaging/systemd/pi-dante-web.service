@@ -7,6 +7,8 @@ StartLimitIntervalSec=0
 
 [Service]
 User=pi-dante
+# Reads the services' logs for the Monitoring tab.
+SupplementaryGroups=systemd-journal
 ExecStart=/usr/bin/pi-dante web
 Restart=always
 RestartSec=2

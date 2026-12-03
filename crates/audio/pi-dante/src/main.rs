@@ -4,6 +4,7 @@ mod config;
 mod discovery;
 mod follow;
 mod gadget;
+mod logging;
 #[cfg(target_os = "linux")]
 mod pcm;
 #[cfg(target_os = "linux")]
@@ -153,7 +154,7 @@ async fn main() {
         let config = statime_linux::initialize_logging_parse_config(config);
         return statime_linux::daemon::run_daemon(config).await;
     }
-    env_logger::init_from_env(env_logger::Env::default().default_filter_or("info"));
+    logging::init();
     let result = match command {
         Command::Audio { config, record } => match Config::load(&config) {
             Ok(c) => {
@@ -173,6 +174,7 @@ async fn main() {
                 clock_socket,
                 password_file,
                 root: "/".into(),
+                journalctl: "journalctl".into(),
             };
             pi_dante_web::serve(&listen, options).await.map_err(|e| format!("{listen}: {e}"))
         }
@@ -189,7 +191,7 @@ async fn main() {
         Command::Clock { config, interface, .. } => clock_auto(config, interface).await,
     };
     if let Err(e) = result {
-        eprintln!("{e}");
+        error!("{e}");
         std::process::exit(2);
     }
 }

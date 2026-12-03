@@ -64,6 +64,17 @@ impl From<LogLevel> for LevelFilter {
     }
 }
 
-pub fn tracing_init(level: impl Into<LevelFilter>) -> tracing_subscriber::fmt::Subscriber {
-    tracing_subscriber::fmt().with_max_level(level).finish()
+/// pi-dante: one JSON object per line, like the rest of pi-dante, so the web can show them.
+pub fn tracing_init(
+    level: impl Into<LevelFilter>,
+) -> tracing_subscriber::fmt::Subscriber<
+    tracing_subscriber::fmt::format::JsonFields,
+    tracing_subscriber::fmt::format::Format<tracing_subscriber::fmt::format::Json>,
+> {
+    tracing_subscriber::fmt()
+        .json()
+        .flatten_event(true)
+        .with_ansi(false)
+        .with_max_level(level)
+        .finish()
 }

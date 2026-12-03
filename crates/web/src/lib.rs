@@ -3,6 +3,7 @@
 use std::sync::PoisonError;
 pub mod auth;
 pub mod history;
+pub mod logs;
 pub mod system;
 
 use auth::{Auth, Login, COOKIE};
@@ -34,6 +35,8 @@ pub struct Options {
     pub clock_socket: PathBuf,
     pub password_file: PathBuf,
     pub root: PathBuf,
+    /// Reads the services' logs.
+    pub journalctl: String,
 }
 
 struct App {
@@ -62,6 +65,7 @@ fn routes(app: Arc<App>) -> Router {
     Router::new()
         .route("/api/state", get(state))
         .route("/api/history", get(history))
+        .route("/api/logs", get(logs))
         .route(
             "/api/control",
             post(control).route_layer(middleware::from_fn_with_state(app.clone(), require_login)),
@@ -147,6 +151,27 @@ async fn history(State(app): Shared, uri: Uri) -> Json<Value> {
         .find_map(|kv| kv.strip_prefix("since=")?.parse().ok())
         .unwrap_or(0);
     Json(app.history.lock().unwrap_or_else(PoisonError::into_inner).columns(since))
+}
+
+/// Query parameter as a number.
+fn param(uri: &Uri, name: &str) -> Option<f64> {
+    uri.query()?
+        .split('&')
+        .find_map(|kv| kv.strip_prefix(name)?.strip_prefix('=')?.parse().ok())
+}
+
+/// GET /api/logs?since=&until=&limit= (seconds since 1970): log lines, oldest first.
+async fn logs(State(app): Shared, uri: Uri) -> Response {
+    let since = param(&uri, "since").unwrap_or(0.0);
+    let limit = param(&uri, "limit").map_or(logs::LIMIT, |l| l as usize);
+    match logs::read(&app.options.journalctl, since, param(&uri, "until"), limit).await {
+        Ok(lines) => Json(json!({ "lines": lines, "limit": limit.min(logs::LIMIT) })).into_response(),
+        Err(e) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "error": format!("cannot read the logs: {e}") })),
+        )
+            .into_response(),
+    }
 }
 
 /// Take a reading every second for the charts.
@@ -276,8 +301,52 @@ mod tests {
             clock_socket: d.join("c.sock"),
             password_file: f,
             root: d.join("root"),
+            journalctl: fake_journalctl(&d).display().to_string(),
         };
         Env { app: router(options), audio }
+    }
+
+    #[tokio::test]
+    async fn logs_come_from_the_journal() {
+        let e = env("logs", None);
+        let (s, _, b) = send(&e.app, "GET", "/api/logs?since=1764749500&limit=50", "", "").await;
+        assert_eq!(s, StatusCode::OK, "{b}");
+        let v: Value = serde_json::from_str(&b).unwrap();
+        assert_eq!(v["limit"], 50);
+        let lines = v["lines"].as_array().unwrap();
+        assert_eq!(lines.len(), 1, "older than since: dropped; {b}");
+        assert_eq!(lines[0]["service"], "audio");
+        assert_eq!(lines[0]["level"], "warn");
+        assert_eq!(lines[0]["message"], "late");
+        // The arguments reach journalctl.
+        let args = std::fs::read_to_string(std::env::temp_dir().join(format!("pdw-logs-{}", std::process::id())).join("args")).unwrap();
+        assert!(
+            args.contains("--since=@1764749500.000000") && args.contains("--lines=50") && args.contains("--unit=pi-dante-clock.service"),
+            "{args}"
+        );
+    }
+
+    #[tokio::test]
+    async fn logs_say_why_they_are_missing() {
+        let e = env("nologs", None);
+        std::fs::write(std::env::temp_dir().join(format!("pdw-nologs-{}", std::process::id())).join("fail"), "").unwrap();
+        let (s, _, b) = send(&e.app, "GET", "/api/logs", "", "").await;
+        assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(b.contains("No journal files"), "{b}");
+    }
+
+    /// A journalctl that records its arguments and prints two lines, or fails if "fail" exists.
+    fn fake_journalctl(d: &std::path::Path) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let old = r#"{"__REALTIME_TIMESTAMP":"1764749400000000","_SYSTEMD_UNIT":"pi-dante-audio.service","MESSAGE":"old"}"#;
+        let new = r#"{"__REALTIME_TIMESTAMP":"1764749564000000","_SYSTEMD_UNIT":"pi-dante-audio.service","MESSAGE":"{\"level\":\"WARN\",\"target\":\"x\",\"message\":\"late\"}"}"#;
+        let script = format!(
+            "#!/bin/sh\ncd \"$(dirname \"$0\")\"\necho \"$@\" > args\nif [ -e fail ]; then echo 'No journal files were found.' >&2; exit 1; fi\necho '{old}'\necho '{new}'\n"
+        );
+        let p = d.join("journalctl");
+        std::fs::write(&p, script).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p
     }
 
     #[tokio::test]
