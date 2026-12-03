@@ -43,10 +43,12 @@
 struct f_uac2_opts {
 	struct usb_function_instance	func_inst;
 	int				p_chmask;
+	int				p_channels;	/* pi-dante: count, 0 = from p_chmask */
 	int				p_srates[UAC_MAX_RATES];
 	int				p_ssize;
 	u8				p_hs_bint;
 	int				c_chmask;
+	int				c_channels;	/* pi-dante: count, 0 = from c_chmask */
 	int				c_srates[UAC_MAX_RATES];
 	int				c_ssize;
 	int				c_sync;

@@ -41,12 +41,14 @@ struct uac_fu_params {
 struct uac_params {
 	/* playback */
 	int p_chmask;	/* channel mask */
+	int p_channels;	/* pi-dante: channel count; 0 = one per bit of p_chmask */
 	int p_srates[UAC_MAX_RATES];	/* available rates in Hz (0 terminated list) */
 	int p_ssize;	/* sample size */
 	struct uac_fu_params p_fu;	/* Feature Unit parameters */
 
 	/* capture */
 	int c_chmask;	/* channel mask */
+	int c_channels;	/* pi-dante: channel count; 0 = one per bit of c_chmask */
 	int c_srates[UAC_MAX_RATES];	/* available rates in Hz (0 terminated list) */
 	int c_ssize;	/* sample size */
 	struct uac_fu_params c_fu;	/* Feature Unit parameters */
@@ -96,6 +98,18 @@ static inline uint num_channels(uint chanmask)
 	}
 
 	return num;
+}
+
+/* pi-dante: channels of one direction, given as a count or as a mask */
+static inline uint uac_channels(int channels, uint chanmask)
+{
+	return channels ? channels : num_channels(chanmask);
+}
+
+/* pi-dante: bytes an endpoint moves per (micro)frame, all its transactions together */
+static inline unsigned int uac_ep_bytes(const struct usb_endpoint_descriptor *desc)
+{
+	return usb_endpoint_maxp(desc) * usb_endpoint_maxp_mult(desc);
 }
 
 /*

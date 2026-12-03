@@ -1,15 +1,150 @@
---- f_uac2.c.orig	2026-12-02 21:15:22
-+++ f_uac2.c	2026-12-02 21:15:22
-@@ -52,6 +52,8 @@
+diff -u a/f_uac2.c b/f_uac2.c
+--- a/f_uac2.c
++++ b/f_uac2.c
+@@ -50,8 +50,25 @@
+ #define UNFLW_CTRL	8
+ #define OVFLW_CTRL	10
  
- #define EPIN_EN(_opts) ((_opts)->p_chmask != 0)
- #define EPOUT_EN(_opts) ((_opts)->c_chmask != 0)
+-#define EPIN_EN(_opts) ((_opts)->p_chmask != 0)
+-#define EPOUT_EN(_opts) ((_opts)->c_chmask != 0)
++/*
++ * pi-dante: channels as a count (p_channels, c_channels) or, as upstream, one per bit of the
++ * mask. A count gives channels without a speaker position (bmChannelConfig 0), past the 27
++ * positions UAC2 defines.
++ */
++#define P_CHANNELS(_opts) uac_channels((_opts)->p_channels, (_opts)->p_chmask)
++#define C_CHANNELS(_opts) uac_channels((_opts)->c_channels, (_opts)->c_chmask)
++#define P_CHCONFIG(_opts) ((_opts)->p_channels ? 0 : (_opts)->p_chmask)
++#define C_CHCONFIG(_opts) ((_opts)->c_channels ? 0 : (_opts)->c_chmask)
++/* bNrChannels is one byte; a Feature Unit's bLength (6 + 4 per channel and master) too */
++#define UAC2_MAX_CHANNELS 255
++#define UAC2_MAX_FU_CHANNELS ((255 - 6) / 4 - 1)
++/* High-speed isochronous: up to 3 transactions of 1024 bytes per microframe */
++#define HS_ISO_MAX_MULT 3
++
++#define EPIN_EN(_opts) (P_CHANNELS(_opts) != 0)
++#define EPOUT_EN(_opts) (C_CHANNELS(_opts) != 0)
 +/* pi-dante: one clock shared by playback and capture */
 +#define SHARED_CLK(_opts) (EPIN_EN(_opts) && EPOUT_EN(_opts))
  #define FUIN_EN(_opts) (EPIN_EN(_opts) \
  				&& ((_opts)->p_mute_present \
  				|| (_opts)->p_volume_present))
-@@ -832,7 +834,8 @@
+@@ -668,18 +685,18 @@
+ 	return max_srate;
+ }
+ 
+-static int get_max_bw_for_bint(const struct f_uac2_opts *uac2_opts,
++static u32 get_max_bw_for_bint(const struct f_uac2_opts *uac2_opts,
+ 	u8 bint, unsigned int factor, bool is_playback)
+ {
+-	int chmask, srate, ssize;
+-	u16 max_size_bw;
++	int chans, srate, ssize;
++	u32 max_size_bw;
+ 
+ 	if (is_playback) {
+-		chmask = uac2_opts->p_chmask;
++		chans = P_CHANNELS(uac2_opts);
+ 		srate = get_max_srate(uac2_opts->p_srates);
+ 		ssize = uac2_opts->p_ssize;
+ 	} else {
+-		chmask = uac2_opts->c_chmask;
++		chans = C_CHANNELS(uac2_opts);
+ 		srate = get_max_srate(uac2_opts->c_srates);
+ 		ssize = uac2_opts->c_ssize;
+ 	}
+@@ -689,11 +706,11 @@
+ 		// Win10 requires max packet size + 1 frame
+ 		srate = srate * (1000 + uac2_opts->fb_max) / 1000;
+ 		// updated srate is always bigger, therefore DIV_ROUND_UP always yields +1
+-		max_size_bw = num_channels(chmask) * ssize *
++		max_size_bw = chans * ssize *
+ 			(DIV_ROUND_UP(srate, factor / (1 << (bint - 1))));
+ 	} else {
+ 		// adding 1 frame provision for Win10
+-		max_size_bw = num_channels(chmask) * ssize *
++		max_size_bw = chans * ssize *
+ 			(DIV_ROUND_UP(srate, factor / (1 << (bint - 1))) + 1);
+ 	}
+ 	return max_size_bw;
+@@ -703,8 +720,9 @@
+ 	struct usb_endpoint_descriptor *ep_desc,
+ 	enum usb_device_speed speed, bool is_playback)
+ {
+-	u16 max_size_bw, max_size_ep;
++	u32 max_size_bw, max_size_ep;
+ 	u8 bint, opts_bint;
++	unsigned int mult = 1;
+ 	char *dir;
+ 
+ 	switch (speed) {
+@@ -728,13 +746,19 @@
+ 			bint = opts_bint;
+ 			max_size_bw = get_max_bw_for_bint(uac2_opts, bint, 8000, is_playback);
+ 		} else {
+-			/* checking bInterval from 4 to 1 whether the required bandwidth fits */
+-			for (bint = 4; bint > 0; --bint) {
++			/*
++			 * checking bInterval from 4 to 1 whether the required bandwidth fits;
++			 * pi-dante: stop at 1 when nothing fits, not at 0 (invalid for isochronous)
++			 */
++			for (bint = 4; bint > 1; --bint) {
+ 				max_size_bw = get_max_bw_for_bint(
+ 					uac2_opts, bint, 8000, is_playback);
+ 				if (max_size_bw <= max_size_ep)
+ 					break;
+ 			}
++			if (bint == 1)
++				max_size_bw = get_max_bw_for_bint(
++					uac2_opts, bint, 8000, is_playback);
+ 		}
+ 		break;
+ 
+@@ -747,10 +771,21 @@
+ 	else
+ 		dir = "Capture";
+ 
++	/*
++	 * pi-dante: on high speed, more than 1024 bytes go in 2 or 3 transactions per microframe
++	 * (USB 2.0 5.9.2, high-bandwidth endpoints): wMaxPacketSize bits 12..11 are the extra ones.
++	 */
++	if (speed == USB_SPEED_HIGH && max_size_bw > max_size_ep &&
++	    max_size_bw <= HS_ISO_MAX_MULT * max_size_ep) {
++		mult = DIV_ROUND_UP(max_size_bw, max_size_ep);
++		max_size_ep = DIV_ROUND_UP(max_size_bw, mult);
++		max_size_bw = max_size_ep;
++	}
++
+ 	if (max_size_bw <= max_size_ep)
+ 		dev_dbg(dev,
+-			"%s %s: Would use wMaxPacketSize %d and bInterval %d\n",
+-			speed_names[speed], dir, max_size_bw, bint);
++			"%s %s: Would use wMaxPacketSize %d x %u and bInterval %d\n",
++			speed_names[speed], dir, max_size_bw, mult, bint);
+ 	else {
+ 		dev_warn(dev,
+ 			"%s %s: Req. wMaxPacketSize %d at bInterval %d > max ISOC %d, may drop data!\n",
+@@ -758,16 +793,16 @@
+ 		max_size_bw = max_size_ep;
+ 	}
+ 
+-	ep_desc->wMaxPacketSize = cpu_to_le16(max_size_bw);
++	ep_desc->wMaxPacketSize = cpu_to_le16(max_size_bw |
++		((mult - 1) << USB_EP_MAXP_MULT_SHIFT));
+ 	ep_desc->bInterval = bint;
+ 
+ 	return 0;
+ }
+ 
+-static struct uac2_feature_unit_descriptor *build_fu_desc(int chmask)
++static struct uac2_feature_unit_descriptor *build_fu_desc(int channels)
+ {
+ 	struct uac2_feature_unit_descriptor *fu_desc;
+-	int channels = num_channels(chmask);
+ 	int fu_desc_size = UAC2_DT_FEATURE_UNIT_SIZE(channels);
+ 
+ 	fu_desc = kzalloc(fu_desc_size, GFP_KERNEL);
+@@ -832,7 +867,8 @@
  	if (EPIN_EN(opts))
  		headers[i++] = USBDHDR(&in_clk_src_desc);
  	if (EPOUT_EN(opts)) {
@@ -19,7 +154,7 @@
  		headers[i++] = USBDHDR(&usb_out_it_desc);
  
  		if (FUOUT_EN(opts))
-@@ -906,10 +909,12 @@
+@@ -906,10 +942,12 @@
  		out_feature_unit_desc->bUnitID = i++;
  	if (FUIN_EN(opts))
  		in_feature_unit_desc->bUnitID = i++;
@@ -33,7 +168,7 @@
  
  	usb_out_it_desc.bCSourceID = out_clk_src_desc.bClockID;
  
-@@ -953,7 +958,8 @@
+@@ -953,7 +991,8 @@
  	if (EPOUT_EN(opts)) {
  		u16 len = le16_to_cpu(ac_hdr_desc.wTotalLength);
  
@@ -43,7 +178,31 @@
  		len += sizeof(usb_out_it_desc);
  
  		if (FUOUT_EN(opts))
-@@ -1044,15 +1050,15 @@
+@@ -977,12 +1016,20 @@
+ 	struct f_uac2_opts *opts = g_audio_to_uac2_opts(agdev);
+ 	const char *msg = NULL;
+ 
+-	if (!opts->p_chmask && !opts->c_chmask)
++	if (!P_CHANNELS(opts) && !C_CHANNELS(opts))
+ 		msg = "no playback and capture channels";
+-	else if (opts->p_chmask & ~UAC2_CHANNEL_MASK)
++	else if (!opts->p_channels && (opts->p_chmask & ~UAC2_CHANNEL_MASK))
+ 		msg = "unsupported playback channels mask";
+-	else if (opts->c_chmask & ~UAC2_CHANNEL_MASK)
++	else if (!opts->c_channels && (opts->c_chmask & ~UAC2_CHANNEL_MASK))
+ 		msg = "unsupported capture channels mask";
++	else if (opts->p_channels < 0 || opts->p_channels > UAC2_MAX_CHANNELS)
++		msg = "unsupported playback channel count";
++	else if (opts->c_channels < 0 || opts->c_channels > UAC2_MAX_CHANNELS)
++		msg = "unsupported capture channel count";
++	else if (FUIN_EN(opts) && P_CHANNELS(opts) > UAC2_MAX_FU_CHANNELS)
++		msg = "too many playback channels for mute/volume controls";
++	else if (FUOUT_EN(opts) && C_CHANNELS(opts) > UAC2_MAX_FU_CHANNELS)
++		msg = "too many capture channels for mute/volume controls";
+ 	else if ((opts->p_ssize < 1) || (opts->p_ssize > 4))
+ 		msg = "incorrect playback sample size";
+ 	else if ((opts->c_ssize < 1) || (opts->c_ssize > 4))
+@@ -1044,27 +1091,27 @@
  	strings_fn[STR_USB_IT_CH].s = uac2_opts->c_it_ch_name;
  	strings_fn[STR_IO_OT].s = uac2_opts->c_ot_name;
  	strings_fn[STR_FU_OUT].s = uac2_opts->c_fu_vol_name;
@@ -63,7 +222,87 @@
  
  	us = usb_gstrings_attach(cdev, fn_strings, ARRAY_SIZE(strings_fn));
  	if (IS_ERR(us))
-@@ -1714,6 +1720,8 @@
+ 		return PTR_ERR(us);
+ 
+ 	if (FUOUT_EN(uac2_opts)) {
+-		out_feature_unit_desc = build_fu_desc(uac2_opts->c_chmask);
++		out_feature_unit_desc = build_fu_desc(C_CHANNELS(uac2_opts));
+ 		if (!out_feature_unit_desc)
+ 			return -ENOMEM;
+ 	}
+ 	if (FUIN_EN(uac2_opts)) {
+-		in_feature_unit_desc = build_fu_desc(uac2_opts->p_chmask);
++		in_feature_unit_desc = build_fu_desc(P_CHANNELS(uac2_opts));
+ 		if (!in_feature_unit_desc) {
+ 			ret = -ENOMEM;
+ 			goto err_free_fu;
+@@ -1099,14 +1146,14 @@
+ 
+ 
+ 	/* Initialize the configurable parameters */
+-	usb_out_it_desc.bNrChannels = num_channels(uac2_opts->c_chmask);
+-	usb_out_it_desc.bmChannelConfig = cpu_to_le32(uac2_opts->c_chmask);
+-	io_in_it_desc.bNrChannels = num_channels(uac2_opts->p_chmask);
+-	io_in_it_desc.bmChannelConfig = cpu_to_le32(uac2_opts->p_chmask);
+-	as_out_hdr_desc.bNrChannels = num_channels(uac2_opts->c_chmask);
+-	as_out_hdr_desc.bmChannelConfig = cpu_to_le32(uac2_opts->c_chmask);
+-	as_in_hdr_desc.bNrChannels = num_channels(uac2_opts->p_chmask);
+-	as_in_hdr_desc.bmChannelConfig = cpu_to_le32(uac2_opts->p_chmask);
++	usb_out_it_desc.bNrChannels = C_CHANNELS(uac2_opts);
++	usb_out_it_desc.bmChannelConfig = cpu_to_le32(C_CHCONFIG(uac2_opts));
++	io_in_it_desc.bNrChannels = P_CHANNELS(uac2_opts);
++	io_in_it_desc.bmChannelConfig = cpu_to_le32(P_CHCONFIG(uac2_opts));
++	as_out_hdr_desc.bNrChannels = C_CHANNELS(uac2_opts);
++	as_out_hdr_desc.bmChannelConfig = cpu_to_le32(C_CHCONFIG(uac2_opts));
++	as_in_hdr_desc.bNrChannels = P_CHANNELS(uac2_opts);
++	as_in_hdr_desc.bmChannelConfig = cpu_to_le32(P_CHCONFIG(uac2_opts));
+ 	as_out_fmt1_desc.bSubslotSize = uac2_opts->c_ssize;
+ 	as_out_fmt1_desc.bBitResolution = uac2_opts->c_ssize * 8;
+ 	as_in_fmt1_desc.bSubslotSize = uac2_opts->p_ssize;
+@@ -1273,17 +1320,16 @@
+ 		}
+ 	}
+ 
+-	agdev->in_ep_maxpsize = max_t(u16,
+-				le16_to_cpu(fs_epin_desc.wMaxPacketSize),
+-				le16_to_cpu(hs_epin_desc.wMaxPacketSize));
+-	agdev->out_ep_maxpsize = max_t(u16,
+-				le16_to_cpu(fs_epout_desc.wMaxPacketSize),
+-				le16_to_cpu(hs_epout_desc.wMaxPacketSize));
++	/* pi-dante: bytes per (micro)frame, all transactions of a high-bandwidth endpoint */
++	agdev->in_ep_maxpsize = max(uac_ep_bytes(&fs_epin_desc),
++				    uac_ep_bytes(&hs_epin_desc));
++	agdev->out_ep_maxpsize = max(uac_ep_bytes(&fs_epout_desc),
++				     uac_ep_bytes(&hs_epout_desc));
+ 
+-	agdev->in_ep_maxpsize = max_t(u16, agdev->in_ep_maxpsize,
+-				le16_to_cpu(ss_epin_desc.wMaxPacketSize));
+-	agdev->out_ep_maxpsize = max_t(u16, agdev->out_ep_maxpsize,
+-				le16_to_cpu(ss_epout_desc.wMaxPacketSize));
++	agdev->in_ep_maxpsize = max(agdev->in_ep_maxpsize,
++				    uac_ep_bytes(&ss_epin_desc));
++	agdev->out_ep_maxpsize = max(agdev->out_ep_maxpsize,
++				     uac_ep_bytes(&ss_epout_desc));
+ 
+ 	ss_epin_desc_comp.wBytesPerInterval = ss_epin_desc.wMaxPacketSize;
+ 	ss_epout_desc_comp.wBytesPerInterval = ss_epout_desc.wMaxPacketSize;
+@@ -1308,6 +1354,7 @@
+ 	agdev->gadget = gadget;
+ 
+ 	agdev->params.p_chmask = uac2_opts->p_chmask;
++	agdev->params.p_channels = P_CHANNELS(uac2_opts);
+ 	memcpy(agdev->params.p_srates, uac2_opts->p_srates,
+ 			sizeof(agdev->params.p_srates));
+ 	agdev->params.p_ssize = uac2_opts->p_ssize;
+@@ -1320,6 +1367,7 @@
+ 		agdev->params.p_fu.volume_res = uac2_opts->p_volume_res;
+ 	}
+ 	agdev->params.c_chmask = uac2_opts->c_chmask;
++	agdev->params.c_channels = C_CHANNELS(uac2_opts);
+ 	memcpy(agdev->params.c_srates, uac2_opts->c_srates,
+ 			sizeof(agdev->params.c_srates));
+ 	agdev->params.c_ssize = uac2_opts->c_ssize;
+@@ -1714,6 +1762,8 @@
  	dev_dbg(&agdev->gadget->dev, "%s val: %d.\n", __func__, val);
  	if (uac2->clock_id == USB_IN_CLK_ID) {
  		u_audio_set_playback_srate(agdev, val);
@@ -72,3 +311,260 @@
  	} else if (uac2->clock_id == USB_OUT_CLK_ID) {
  		u_audio_set_capture_srate(agdev, val);
  	}
+@@ -2089,10 +2139,12 @@
+ CONFIGFS_ATTR(f_uac2_opts_, name)
+ 
+ UAC2_ATTRIBUTE(u32, p_chmask);
++UAC2_ATTRIBUTE(u32, p_channels);
+ UAC2_RATE_ATTRIBUTE(p_srate);
+ UAC2_ATTRIBUTE(u32, p_ssize);
+ UAC2_ATTRIBUTE(u8, p_hs_bint);
+ UAC2_ATTRIBUTE(u32, c_chmask);
++UAC2_ATTRIBUTE(u32, c_channels);
+ UAC2_RATE_ATTRIBUTE(c_srate);
+ UAC2_ATTRIBUTE_SYNC(c_sync);
+ UAC2_ATTRIBUTE(u32, c_ssize);
+@@ -2132,10 +2184,12 @@
+ 
+ static struct configfs_attribute *f_uac2_attrs[] = {
+ 	&f_uac2_opts_attr_p_chmask,
++	&f_uac2_opts_attr_p_channels,
+ 	&f_uac2_opts_attr_p_srate,
+ 	&f_uac2_opts_attr_p_ssize,
+ 	&f_uac2_opts_attr_p_hs_bint,
+ 	&f_uac2_opts_attr_c_chmask,
++	&f_uac2_opts_attr_c_channels,
+ 	&f_uac2_opts_attr_c_srate,
+ 	&f_uac2_opts_attr_c_ssize,
+ 	&f_uac2_opts_attr_c_hs_bint,
+diff -u a/u_audio.c b/u_audio.c
+--- a/u_audio.c
++++ b/u_audio.c
+@@ -23,8 +23,9 @@
+ 
+ #include "u_audio.h"
+ 
+-#define BUFF_SIZE_MAX	(PAGE_SIZE * 16)
+-#define PRD_SIZE_MAX	PAGE_SIZE
++/* pi-dante: room for 64 channels of 32 bits (256 bytes a frame) on 4 KiB pages too */
++#define BUFF_SIZE_MAX	(1024 * 1024)
++#define PRD_SIZE_MAX	(64 * 1024)
+ #define MIN_PERIODS	4
+ 
+ enum {
+@@ -210,9 +211,9 @@
+ 
+ 		p_pktsize = min_t(unsigned int,
+ 					uac->p_framesize * frames,
+-					ep->maxpacket);
++					uac_ep_bytes(ep->desc));
+ 
+-		if (p_pktsize < ep->maxpacket) {
++		if (p_pktsize < uac_ep_bytes(ep->desc)) {
+ 			residue_frames_mil = pitched_rate_mil - frames * p_interval_mil;
+ 			p_pktsize_residue_mil = uac->p_framesize * residue_frames_mil;
+ 		} else
+@@ -390,25 +391,25 @@
+ 	struct uac_params *params;
+ 	struct uac_rtd_params *prm;
+ 	int p_ssize, c_ssize;
+-	int p_chmask, c_chmask;
++	int p_chans, c_chans;
+ 
+ 	audio_dev = uac->audio_dev;
+ 	params = &audio_dev->params;
+ 	p_ssize = params->p_ssize;
+ 	c_ssize = params->c_ssize;
+-	p_chmask = params->p_chmask;
+-	c_chmask = params->c_chmask;
++	p_chans = uac_channels(params->p_channels, params->p_chmask);
++	c_chans = uac_channels(params->c_channels, params->c_chmask);
+ 	uac->p_residue_mil = 0;
+ 
+ 	runtime->hw = uac_pcm_hardware;
+ 
+ 	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
+ 		runtime->hw.formats = uac_ssize_to_fmt(p_ssize);
+-		runtime->hw.channels_min = num_channels(p_chmask);
++		runtime->hw.channels_min = p_chans;
+ 		prm = &uac->p_prm;
+ 	} else {
+ 		runtime->hw.formats = uac_ssize_to_fmt(c_ssize);
+-		runtime->hw.channels_min = num_channels(c_chmask);
++		runtime->hw.channels_min = c_chans;
+ 		prm = &uac->c_prm;
+ 	}
+ 
+@@ -603,7 +604,7 @@
+ 		return ret;
+ 	}
+ 
+-	req_len = ep->maxpacket;
++	req_len = uac_ep_bytes(ep->desc);
+ 
+ 	prm->ep_enabled = true;
+ 	ret = usb_ep_enable(ep);
+@@ -624,7 +625,7 @@
+ 			req->context = prm;
+ 			req->length = req_len;
+ 			req->complete = u_audio_iso_complete;
+-			req->buf = prm->rbuf + i * ep->maxpacket;
++			req->buf = prm->rbuf + i * prm->max_psize;
+ 		}
+ 
+ 		if (usb_ep_queue(ep, prm->reqs[i], GFP_ATOMIC))
+@@ -731,12 +732,12 @@
+ 
+ 	/* pre-compute some values for iso_complete() */
+ 	uac->p_framesize = params->p_ssize *
+-			    num_channels(params->p_chmask);
++			    uac_channels(params->p_channels, params->p_chmask);
+ 	uac->p_interval = factor / (1 << (ep_desc->bInterval - 1));
+ 	p_pktsize = min_t(unsigned int,
+ 				uac->p_framesize *
+ 					(prm->srate / uac->p_interval),
+-				ep->maxpacket);
++				uac_ep_bytes(ep->desc));
+ 
+ 	req_len = p_pktsize;
+ 	uac->p_residue_mil = 0;
+@@ -760,7 +761,7 @@
+ 			req->context = prm;
+ 			req->length = req_len;
+ 			req->complete = u_audio_iso_complete;
+-			req->buf = prm->rbuf + i * ep->maxpacket;
++			req->buf = prm->rbuf + i * prm->max_psize;
+ 		}
+ 
+ 		if (usb_ep_queue(ep, prm->reqs[i], GFP_ATOMIC))
+@@ -1199,7 +1200,7 @@
+ 	struct snd_pcm *pcm;
+ 	struct snd_kcontrol *kctl;
+ 	struct uac_params *params;
+-	int p_chmask, c_chmask;
++	int p_chans, c_chans;
+ 	int i, err;
+ 
+ 	if (!g_audio)
+@@ -1212,10 +1213,11 @@
+ 	uac->audio_dev = g_audio;
+ 
+ 	params = &g_audio->params;
+-	p_chmask = params->p_chmask;
+-	c_chmask = params->c_chmask;
++	/* pi-dante: a direction is on with a channel count or a mask */
++	p_chans = uac_channels(params->p_channels, params->p_chmask);
++	c_chans = uac_channels(params->c_channels, params->c_chmask);
+ 
+-	if (c_chmask) {
++	if (c_chans) {
+ 		struct uac_rtd_params *prm = &uac->c_prm;
+ 
+ 		spin_lock_init(&prm->lock);
+@@ -1240,7 +1242,7 @@
+ 		}
+ 	}
+ 
+-	if (p_chmask) {
++	if (p_chans) {
+ 		struct uac_rtd_params *prm = &uac->p_prm;
+ 
+ 		spin_lock_init(&prm->lock);
+@@ -1280,7 +1282,7 @@
+ 	 * Create a substream only for non-zero channel streams
+ 	 */
+ 	err = snd_pcm_new(uac->card, pcm_name, 0,
+-			       p_chmask ? 1 : 0, c_chmask ? 1 : 0, &pcm);
++			       p_chans ? 1 : 0, c_chans ? 1 : 0, &pcm);
+ 	if (err < 0)
+ 		goto snd_fail;
+ 
+@@ -1295,12 +1297,12 @@
+ 	 * Create mixer and controls
+ 	 * Create only if it's required on USB side
+ 	 */
+-	if ((c_chmask && g_audio->in_ep_fback)
+-			|| (p_chmask && params->p_fu.id)
+-			|| (c_chmask && params->c_fu.id))
++	if ((c_chans && g_audio->in_ep_fback)
++			|| (p_chans && params->p_fu.id)
++			|| (c_chans && params->c_fu.id))
+ 		strscpy(card->mixername, card_name);
+ 
+-	if (c_chmask && g_audio->in_ep_fback) {
++	if (c_chans && g_audio->in_ep_fback) {
+ 		kctl = snd_ctl_new1(&u_audio_controls[UAC_FBACK_CTRL],
+ 				    &uac->c_prm);
+ 		if (!kctl) {
+@@ -1316,7 +1318,7 @@
+ 			goto snd_fail;
+ 	}
+ 
+-	if (p_chmask) {
++	if (p_chans) {
+ 		kctl = snd_ctl_new1(&u_audio_controls[UAC_P_PITCH_CTRL],
+ 				    &uac->p_prm);
+ 		if (!kctl) {
+@@ -1432,7 +1434,8 @@
+ 	snprintf(card->longname, sizeof(card->longname), "%s %i",
+ 		 card_name, card->dev->id);
+ 
+-	snd_pcm_set_managed_buffer_all(pcm, SNDRV_DMA_TYPE_CONTINUOUS,
++	/* pi-dante: copied by the CPU, so it need not be contiguous */
++	snd_pcm_set_managed_buffer_all(pcm, SNDRV_DMA_TYPE_VMALLOC,
+ 				       NULL, 0, BUFF_SIZE_MAX);
+ 
+ 	err = snd_card_register(card);
+diff -u a/u_audio.h b/u_audio.h
+--- a/u_audio.h
++++ b/u_audio.h
+@@ -41,12 +41,14 @@
+ struct uac_params {
+ 	/* playback */
+ 	int p_chmask;	/* channel mask */
++	int p_channels;	/* pi-dante: channel count; 0 = one per bit of p_chmask */
+ 	int p_srates[UAC_MAX_RATES];	/* available rates in Hz (0 terminated list) */
+ 	int p_ssize;	/* sample size */
+ 	struct uac_fu_params p_fu;	/* Feature Unit parameters */
+ 
+ 	/* capture */
+ 	int c_chmask;	/* channel mask */
++	int c_channels;	/* pi-dante: channel count; 0 = one per bit of c_chmask */
+ 	int c_srates[UAC_MAX_RATES];	/* available rates in Hz (0 terminated list) */
+ 	int c_ssize;	/* sample size */
+ 	struct uac_fu_params c_fu;	/* Feature Unit parameters */
+@@ -96,6 +98,18 @@
+ 	}
+ 
+ 	return num;
++}
++
++/* pi-dante: channels of one direction, given as a count or as a mask */
++static inline uint uac_channels(int channels, uint chanmask)
++{
++	return channels ? channels : num_channels(chanmask);
++}
++
++/* pi-dante: bytes an endpoint moves per (micro)frame, all its transactions together */
++static inline unsigned int uac_ep_bytes(const struct usb_endpoint_descriptor *desc)
++{
++	return usb_endpoint_maxp(desc) * usb_endpoint_maxp_mult(desc);
+ }
+ 
+ /*
+diff -u a/u_uac2.h b/u_uac2.h
+--- a/u_uac2.h
++++ b/u_uac2.h
+@@ -43,10 +43,12 @@
+ struct f_uac2_opts {
+ 	struct usb_function_instance	func_inst;
+ 	int				p_chmask;
++	int				p_channels;	/* pi-dante: count, 0 = from p_chmask */
+ 	int				p_srates[UAC_MAX_RATES];
+ 	int				p_ssize;
+ 	u8				p_hs_bint;
+ 	int				c_chmask;
++	int				c_channels;	/* pi-dante: count, 0 = from c_chmask */
+ 	int				c_srates[UAC_MAX_RATES];
+ 	int				c_ssize;
+ 	int				c_sync;

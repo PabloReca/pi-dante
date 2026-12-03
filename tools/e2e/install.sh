@@ -38,7 +38,7 @@ if [ -n "$OLD" ]; then
 fi
 run 'apt-get install -y -q /pi-dante.deb'
 echo "the one-clock USB module is built for every installed kernel, not only the running one"
-run 'cat /root/dkms.log; grep -q "^install pi-dante-uac2/1 -k 6.1-old$" /root/dkms.log; grep -q "^install pi-dante-uac2/1 -k 6.2-new$" /root/dkms.log'
+run 'cat /root/dkms.log; grep -q "^install pi-dante-uac2/2 -k 6.1-old$" /root/dkms.log; grep -q "^install pi-dante-uac2/2 -k 6.2-new$" /root/dkms.log'
 run 'pi-dante --version; systemd-analyze verify /usr/lib/systemd/system/pi-dante*.service /usr/lib/systemd/system/pi-dante-usb.path'
 run 'id pi-dante | grep -q audio'
 run 'systemctl is-enabled pi-dante'

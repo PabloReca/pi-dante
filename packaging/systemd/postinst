@@ -1,12 +1,12 @@
 #!/bin/sh
 set -e
 if [ "$1" = configure ] && command -v dkms >/dev/null 2>&1; then
-    dkms add pi-dante-uac2/1 >/dev/null 2>&1 || true
+    dkms add pi-dante-uac2/2 >/dev/null 2>&1 || true
     # Every installed kernel, not only the running one: after a kernel upgrade the next boot uses
     # another, and removing the old package version took the module away from all of them.
     for k in /lib/modules/*; do
         [ -e "$k/build" ] || continue
-        dkms install pi-dante-uac2/1 -k "${k##*/}" >/dev/null 2>&1 || echo "pi-dante: could not build the one-clock USB audio module for ${k##*/}; the stock one stays in use there" >&2
+        dkms install pi-dante-uac2/2 -k "${k##*/}" >/dev/null 2>&1 || echo "pi-dante: could not build the one-clock USB audio module for ${k##*/}; the stock one stays in use there" >&2
     done
 fi
 # Before 0.5.0 clock, audio, web and USB were enabled one by one; now pi-dante.service starts them.

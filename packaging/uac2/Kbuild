@@ -1,2 +1,2 @@
-obj-m := usb_f_uac2.o
+obj-m := usb_f_uac2.o u_audio.o
 usb_f_uac2-y := f_uac2.o
