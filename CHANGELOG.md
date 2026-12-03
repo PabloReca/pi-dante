@@ -10,6 +10,8 @@
 - Web: Inputs and Outputs as labels, no Outputs card on the Audio tab, no focus outline on typing boxes.
 - Monitoring: dropouts and resyncs as bars of new events; every processor core is drawn; the history is asked for every 2 s instead of nonstop.
 - Removed vendored code that is not built or shipped.
+- Upgrading the kernel and pi-dante together no longer leaves the new kernel without the one-clock USB module.
+- The web shows the package's version, and a clock state while it listens before leading.
 - Logs as JSON lines; the Monitoring tab shows them with filters.
 - Web: white and red, new logo, console-style meters (IEC scale, peak hold, clip), tabs that do not jump, neutral chart colours.
 - CI: rustfmt, clippy, every test, Ubuntu 26.04, Rust cache, USB tests in parallel; pnpm instead of npm; builds in Podman (`tools/build`).

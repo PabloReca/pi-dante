@@ -56,6 +56,8 @@ echo "audio is connected to the clock"
 run 'ls -l /tmp; test -S /tmp/ptp-usrvclock; ls /tmp/usrvclock-client.*'
 
 echo "web"
+# A follower just started: otherwise, on a slow machine, the Pi may be leading by now.
+run 'systemctl restart pi-dante-clock; sleep 2'
 run 'curl -fsS localhost/ | grep -q "/assets/index-"'
 STATE=$(run 'curl -fsS localhost/api/state'); echo "$STATE"
 PACKAGE=$(run "dpkg-query -W -f '\${Version}' pi-dante")

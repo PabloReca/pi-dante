@@ -161,18 +161,22 @@ fn receive(s: UdpSocket, multicast: bool, shared: Arc<Shared>) {
     }
 }
 
-/// Same document as the follower, reduced to what the web shows.
-fn serve_status(path: PathBuf, mac: Mac) -> io::Result<()> {
+/// Same document as the follower, reduced to what the web shows: "Listening" until it leads.
+fn serve_status(path: PathBuf, shared: Arc<Shared>) -> io::Result<()> {
     let _ = fs::remove_file(&path);
     let listener = UnixListener::bind(&path)?;
     fs::set_permissions(&path, fs::Permissions::from_mode(0o666))?;
+    let mac = shared.mac;
     let id = [mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], 0, 0];
-    let text = format!(
-        r#"{{"instance":{{"port_ds":[{{"port_state":"Master"}}],"default_ds":{{"clock_identity":{id:?}}},"parent_ds":{{"grandmaster_identity":{id:?}}},"current_ds":{{"offset_from_master":0,"mean_delay":0}}}}}}"#
-    );
+    let text = move |state: &str| {
+        format!(
+            r#"{{"instance":{{"port_ds":[{{"port_state":"{state}"}}],"default_ds":{{"clock_identity":{id:?}}},"parent_ds":{{"grandmaster_identity":{id:?}}},"current_ds":{{"offset_from_master":0,"mean_delay":0}}}}}}"#
+        )
+    };
     thread::spawn(move || {
         for mut c in listener.incoming().flatten() {
-            let _ = io::Write::write_all(&mut c, text.as_bytes());
+            let state = if shared.leading.load(Ordering::Relaxed) { "Master" } else { "Listening" };
+            let _ = io::Write::write_all(&mut c, text(state).as_bytes());
         }
     });
     Ok(())
@@ -196,6 +200,10 @@ pub fn run(options: Options, stop: Arc<AtomicBool>) -> io::Result<Outcome> {
         thread::spawn(move || receive(s, multicast, shared));
     }
 
+    if let Some(path) = options.status_socket {
+        serve_status(path, shared.clone())?;
+    }
+
     info!("listening for another leader on {} ({ip})", options.interface);
     let until = Instant::now() + LISTEN;
     while Instant::now() < until {
@@ -215,9 +223,6 @@ pub fn run(options: Options, stop: Arc<AtomicBool>) -> io::Result<Outcome> {
         shift: 0,
         freq_scale: 0.0,
     };
-    if let Some(path) = options.status_socket {
-        serve_status(path, mac)?;
-    }
     shared.leading.store(true, Ordering::Relaxed);
     info!("giving the clock");
     let mut sequence = 0u16;

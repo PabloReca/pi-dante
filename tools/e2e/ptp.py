@@ -52,6 +52,8 @@ def main():
     for i in (1, 2):
         sh(f"ip -n pd{i} link set pdv{i} address 00:16:3e:00:00:0{i}; ip -n pd{i} addr add 10.8.0.{i}/24 dev pdv{i}; ip -n pd{i} link set pdv{i} up; ip -n pd{i} route add default via 10.8.0.{3 - i}")
     lead = start("lead", "pd1", "lead", "--interface", "pdv1", "--socket", D / "c1", "--status-socket", D / "s1")
+    # Before leading, it listens for a few seconds: the web must still get a state then.
+    until("the leader says it is listening", lambda: clock(D / "s1")[0] == "Listening", 3)
     (D / "clock.toml").write_text(
         f'slave-only = true\npriority1 = 255\npriority2 = 255\nvirtual-system-clock = true\nvirtual-system-clock-base = "monotonic_raw"\n'
         f'usrvclock-export = true\nusrvclock-path = "{D}/c2"\n[[port]]\ninterface = "pdv2"\nnetwork-mode = "ipv4"\nhardware-clock = "none"\n'
