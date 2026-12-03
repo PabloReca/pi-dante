@@ -12,7 +12,7 @@ One binary with a subcommand for each service, so one can fail without stopping 
 - **`pi-dante audio`** runs Inferno in-process. Network audio stays up while the local device comes and goes.
 
 - **`pi-dante web`** serves the UI and API. It runs without privileges and only talks to the others over sockets in `/run/pi-dante`.
-- **`pi-dante lead`** gives a PTPv1 clock for tests. It listens first and stops when it hears another leader.
+- **`pi-dante clock --auto-lead`** follows the network clock and, after 15 s without a leader, runs **`pi-dante lead`** instead: it gives a PTPv1 clock and stops when a better leader appears (any real device, or a pi-dante with a lower MAC address).
 - **`pi-dante usb`** creates the USB sound card and switches the port to peripheral mode.
 
 Reading the state is open; changes need the password. Sources are saved by Inferno. A mode chosen in the web is saved in `/var/lib/pi-dante` and wins over `audio.toml`.

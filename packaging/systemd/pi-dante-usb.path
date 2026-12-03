@@ -1,0 +1,9 @@
+[Unit]
+Description=Rebuild the pi-dante USB sound card when its channels change
+
+[Path]
+PathChanged=/var/lib/pi-dante/channels.json
+Unit=pi-dante-usb-reload.service
+
+[Install]
+WantedBy=multi-user.target

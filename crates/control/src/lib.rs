@@ -32,6 +32,8 @@ pub enum Request {
     Unsubscribe { rx: usize },
     /// Takes effect by restarting the audio service.
     SetMode { mode: Mode },
+    /// Receive and transmit channels, 0 to 64 each. Takes effect by restarting.
+    SetChannels { rx: usize, tx: usize },
     Restart {},
 }
 
@@ -46,6 +48,12 @@ pub struct Response {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct AudioStatus {
     pub name: String,
+    /// Most channels each way.
+    #[serde(default)]
+    pub max_channels: usize,
+    /// Most channels each way over USB.
+    #[serde(default)]
+    pub max_usb_channels: usize,
     pub version: String,
     pub mode: Mode,
     pub sample_rate: u32,

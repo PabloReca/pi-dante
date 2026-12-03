@@ -1,0 +1,7 @@
+[Unit]
+Description=Rebuild the pi-dante USB sound card
+ConditionPathExists=/sys/class/udc
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl try-restart pi-dante-usb.service

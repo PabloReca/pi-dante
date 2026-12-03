@@ -25,12 +25,16 @@ pub fn disable_boot(text: &str) -> String {
 
 pub struct Gadget {
     sys: PathBuf,
-    channels: usize,
+    /// To the computer: what the network sends us.
+    playback: usize,
+    /// From the computer: what we send to the network.
+    capture: usize,
 }
 
 impl Gadget {
-    pub fn new(sys: impl Into<PathBuf>, channels: usize) -> Self {
-        Self { sys: sys.into(), channels }
+    /// `rx` network channels go to the computer, `tx` network channels come from it.
+    pub fn new(sys: impl Into<PathBuf>, rx: usize, tx: usize) -> Self {
+        Self { sys: sys.into(), playback: rx, capture: tx }
     }
 
     fn dir(&self) -> PathBuf {
@@ -79,10 +83,10 @@ impl Gadget {
         put("strings/0x409/serialnumber", serial)?;
         put("strings/0x409/manufacturer", "pi-dante")?;
         put("strings/0x409/product", "pi-dante")?;
-        let mask = ((1u32 << self.channels) - 1).to_string();
-        // c_*: from the computer. p_*: to the computer.
-        for side in ["c", "p"] {
-            put(&format!("functions/uac2.usb0/{side}_chmask"), &mask)?;
+        let mask = |n: usize| (((1u64 << n) - 1) as u32).to_string();
+        // c_*: from the computer. p_*: to the computer. A mask of 0 leaves that direction out.
+        for (side, n) in [("c", self.capture), ("p", self.playback)] {
+            put(&format!("functions/uac2.usb0/{side}_chmask"), &mask(n))?;
             put(&format!("functions/uac2.usb0/{side}_srate"), "48000")?;
             put(&format!("functions/uac2.usb0/{side}_ssize"), "4")?;
         }
@@ -170,12 +174,12 @@ mod tests {
     fn gadget_layout() {
         let d = std::env::temp_dir().join(format!("pi-dante-gadget-{}", std::process::id()));
         fs::create_dir_all(d.join("kernel/config/usb_gadget")).unwrap();
-        let g = Gadget::new(&d, 2);
+        let g = Gadget::new(&d, 3, 0);
         assert!(g.start("1").unwrap_err().contains("peripheral"));
         fs::create_dir_all(d.join("class/udc/1000480000.usb")).unwrap();
         g.start("123").unwrap();
         let read = |p: &str| fs::read_to_string(g.dir().join(p)).unwrap();
-        assert_eq!((read("functions/uac2.usb0/c_chmask"), read("UDC")), ("3".into(), "1000480000.usb".into()));
+        assert_eq!((read("functions/uac2.usb0/p_chmask"), read("functions/uac2.usb0/c_chmask"), read("UDC")), ("7".into(), "0".into(), "1000480000.usb".into()));
         assert_eq!(read("functions/uac2.usb0/if_ctrl_name"), "pi-dante");
         assert!(g.running() && g.dir().join("configs/c.1/uac2.usb0").is_symlink());
         g.start("123").unwrap();

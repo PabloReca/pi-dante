@@ -1,6 +1,7 @@
 //! HTTP API and web UI. Reading is open; changing anything needs the password.
 
 pub mod auth;
+pub mod history;
 pub mod system;
 
 use auth::{Auth, Login, COOKIE};
@@ -17,11 +18,11 @@ use include_dir::{include_dir, Dir};
 use pi_dante_control::{call, read_clock, Request};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{path::PathBuf, sync::Arc, time::{Duration, Instant}};
+use std::{path::PathBuf, sync::Arc, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
 use tokio::sync::Mutex;
 
 static UI: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/ui/dist");
-const SYSTEM_INTERVAL: Duration = Duration::from_millis(1500);
+const SYSTEM_INTERVAL: Duration = Duration::from_millis(900);
 
 pub struct Options {
     pub audio_socket: PathBuf,
@@ -34,18 +35,28 @@ struct App {
     options: Options,
     auth: Auth,
     reader: Mutex<(system::Reader, Option<(Instant, system::System)>)>,
+    history: std::sync::Mutex<history::History>,
 }
 
 type Shared = State<Arc<App>>;
 
-pub fn router(options: Options) -> Router {
-    let app = Arc::new(App {
+fn app(options: Options) -> Arc<App> {
+    Arc::new(App {
         auth: Auth::new(&options.password_file),
         reader: Mutex::new((system::Reader::new(&options.root), None)),
+        history: Default::default(),
         options,
-    });
+    })
+}
+
+pub fn router(options: Options) -> Router {
+    routes(app(options))
+}
+
+fn routes(app: Arc<App>) -> Router {
     Router::new()
         .route("/api/state", get(state))
+        .route("/api/history", get(history))
         .route("/api/control", post(control).route_layer(middleware::from_fn_with_state(app.clone(), require_login)))
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
@@ -87,7 +98,8 @@ async fn require_login(State(app): Shared, request: HttpRequest, next: Next) -> 
     }
 }
 
-async fn state(State(app): Shared, headers: HeaderMap) -> Json<Value> {
+/// System, audio and clock as the UI shows them.
+async fn snapshot(app: &App) -> (system::System, Option<pi_dante_control::AudioStatus>, Option<Value>) {
     let system = {
         let mut guard = app.reader.lock().await;
         match &guard.1 {
@@ -103,14 +115,38 @@ async fn state(State(app): Shared, headers: HeaderMap) -> Json<Value> {
         call(&app.options.audio_socket, &Request::Status {}),
         read_clock(&app.options.clock_socket)
     );
+    (system, audio.ok().and_then(|r| r.status), clock.ok().map(|c| clock_summary(&c)))
+}
+
+async fn state(State(app): Shared, headers: HeaderMap) -> Json<Value> {
+    let (system, audio, clock) = snapshot(&app).await;
     let logged_in = token(&headers).is_some_and(|t| app.auth.valid(t));
     Json(json!({
         "system": system,
-        "audio": audio.ok().and_then(|r| r.status),
-        "clock": clock.ok().map(|c| clock_summary(&c)),
+        "audio": audio,
+        "clock": clock,
         "auth": { "password_set": app.auth.password_set(), "logged_in": logged_in },
         "version": env!("CARGO_PKG_VERSION"),
     }))
+}
+
+/// `?since=<unix seconds>` returns only newer points.
+async fn history(State(app): Shared, uri: Uri) -> Json<Value> {
+    let since = uri.query().unwrap_or("").split('&').find_map(|kv| kv.strip_prefix("since=")?.parse().ok()).unwrap_or(0);
+    Json(app.history.lock().unwrap().columns(since))
+}
+
+/// Take a reading every second for the charts.
+async fn sample(app: Arc<App>) {
+    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        tick.tick().await;
+        let (system, audio, clock) = snapshot(&app).await;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let point = history::Point::new(now, &system, audio.as_ref(), clock.as_ref());
+        app.history.lock().unwrap().push(point);
+    }
 }
 
 /// Keep only what the UI shows.
@@ -127,6 +163,10 @@ fn clock_summary(c: &Value) -> Value {
 }
 
 async fn control(State(app): Shared, Json(request): Json<Request>) -> Response {
+    // Routing is shown, not changed: Dante Controller does that.
+    if matches!(request, Request::Subscribe { .. } | Request::Unsubscribe { .. }) {
+        return error(StatusCode::FORBIDDEN, "routing is changed from Dante Controller");
+    }
     match call(&app.options.audio_socket, &request).await {
         Ok(r) => match r.error {
             Some(e) => error(StatusCode::BAD_REQUEST, e),
@@ -181,7 +221,9 @@ async fn ui(uri: Uri) -> Response {
 pub async fn serve(listen: &str, options: Options) -> std::io::Result<()> {
     let listener = tokio::net::TcpListener::bind(listen).await?;
     log::info!("listening on {listen}");
-    axum::serve(listener, router(options)).await
+    let app = app(options);
+    tokio::spawn(sample(app.clone()));
+    axum::serve(listener, routes(app)).await
 }
 
 #[cfg(test)]
@@ -205,6 +247,15 @@ mod tests {
         let audio = d.join("a.sock");
         let options = Options { audio_socket: audio.clone(), clock_socket: d.join("c.sock"), password_file: f, root: d.join("root") };
         Env { app: router(options), audio }
+    }
+
+    #[tokio::test]
+    async fn history_is_open_and_empty_at_first() {
+        let e = env("history", None);
+        let (s, _, b) = send(&e.app, "GET", "/api/history?since=0", "", "").await;
+        assert_eq!(s, StatusCode::OK);
+        let v: Value = serde_json::from_str(&b).unwrap();
+        assert_eq!(v["t"], json!([]));
     }
 
     async fn send(app: &Router, method: &str, path: &str, cookie: &str, body: &str) -> (StatusCode, HeaderMap, String) {
@@ -269,7 +320,7 @@ mod tests {
             control::serve(&path, move |r| {
                 s2.lock().unwrap().push(r.clone());
                 async move {
-                    let error = matches!(r, Request::Subscribe { rx: 9, .. }).then(|| "no such channel".to_owned());
+                    let error = matches!(r, Request::SetChannels { rx: 99, .. }).then(|| "too many channels".to_owned());
                     control::Response { error, status: None }
                 }
             })
@@ -277,10 +328,14 @@ mod tests {
         });
         tokio::time::sleep(Duration::from_millis(100)).await;
         let c = log_in(&e.app).await;
-        let (s, ..) = send(&e.app, "POST", "/api/control", &c, r#"{"cmd":"subscribe","rx":1,"channel":"01","device":"d"}"#).await;
+        let (s, ..) = send(&e.app, "POST", "/api/control", &c, r#"{"cmd":"set_channels","rx":4,"tx":2}"#).await;
         assert_eq!(s, 200);
-        let (s, _, b) = send(&e.app, "POST", "/api/control", &c, r#"{"cmd":"subscribe","rx":9,"channel":"01","device":"d"}"#).await;
-        assert!(s == 400 && b.contains("no such channel"));
+        let (s, _, b) = send(&e.app, "POST", "/api/control", &c, r#"{"cmd":"set_channels","rx":99,"tx":2}"#).await;
+        assert!(s == 400 && b.contains("too many channels"));
+        for routing in [r#"{"cmd":"subscribe","rx":1,"channel":"01","device":"d"}"#, r#"{"cmd":"unsubscribe","rx":1}"#] {
+            let (s, _, b) = send(&e.app, "POST", "/api/control", &c, routing).await;
+            assert!(s == 403 && b.contains("Dante Controller"), "{routing}");
+        }
         let (s, ..) = send(&e.app, "POST", "/api/control", &c, r#"{"cmd":"format_disk"}"#).await;
         assert_eq!(s, 422);
         assert_eq!(seen.lock().unwrap().len(), 2);

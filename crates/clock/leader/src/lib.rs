@@ -1,4 +1,5 @@
-//! Gives a PTPv1 clock when nothing else does. It stops as soon as it hears another leader.
+//! Gives a PTPv1 clock when nothing else does. It stops as soon as it hears a better leader:
+//! any real device, or another pi-dante with a lower MAC address.
 //!
 //! The time is CLOCK_MONOTONIC with software timestamps, which is enough for tests and for
 //! software devices. It is not a replacement for a hardware clock.
@@ -121,7 +122,7 @@ fn receive(s: UdpSocket, multicast: bool, shared: Arc<Shared>) {
             continue;
         }
         match h.control {
-            wire::SYNC => {
+            wire::SYNC if wire::yield_to(shared.mac, h.mac, wire::sync_from_pi_dante(&b[..n])) => {
                 info!("{} gives the clock already", from.ip());
                 shared.replaced.store(true, Ordering::Relaxed);
             }

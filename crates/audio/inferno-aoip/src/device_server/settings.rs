@@ -218,7 +218,7 @@ impl Settings {
     self.self_info.rx_channels = (1..=count)
       .map(|id| Channel {
         factory_name: format!("{id:02}"),
-        friendly_name: Arc::new(RwLock::new(format!("RX {id}"))),
+        friendly_name: Arc::new(RwLock::new(format!("{id:02}"))),
       })
       .collect();
   }
@@ -226,7 +226,7 @@ impl Settings {
     self.self_info.tx_channels = (1..=count)
       .map(|id| Channel {
         factory_name: format!("{id:02}"),
-        friendly_name: Arc::new(RwLock::new(format!("TX {id}"))),
+        friendly_name: Arc::new(RwLock::new(format!("{id:02}"))),
       })
       .collect();
   }

@@ -9,7 +9,7 @@ const base = () => ({
     network: [{ name: 'eth0', up: true, mbps: 1000, address: '10.0.0.5', rx_bps: 2.5e6, tx_bps: 2500, errors: 0 }],
   },
   audio: {
-    name: 'pi-dante', version: '0.2.0', mode: 'loopback', sample_rate: 48000, latency_ms: 10, clock_ready: true, uptime_s: 3700,
+    name: 'pi-dante', max_channels: 64, max_usb_channels: 27, version: '0.2.0', mode: 'loopback', sample_rate: 48000, latency_ms: 10, clock_ready: true, uptime_s: 3700,
     rx: [
       { name: 'RX 1', peak_db: -12.3, source: { channel: '01', device: 'mixer', state: 'receiving' } },
       { name: 'RX 2', peak_db: null },
@@ -23,7 +23,18 @@ const base = () => ({
   version: '0.2.0',
 })
 
-async function open(page: Page, change: (s: ReturnType<typeof base>) => void = () => {}) {
+const now = 1_800_000_000
+const history = () => {
+  const t = Array.from({ length: 120 }, (_, i) => now - 119 + i)
+  const flat = (v: number | null) => t.map(() => v)
+  return {
+    t, cores: [flat(10), flat(20)], temperature_c: flat(40), power_w: flat(2), memory_used: flat(2 ** 28),
+    rx_bps: flat(1e6), tx_bps: flat(2e6), undervoltage: t.map((_, i) => i === 50), offset_ns: flat(100),
+    delay_ns: flat(900), drift_in_ppm: flat(-3), drift_out_ppm: flat(null), xruns: flat(1), resyncs: flat(2),
+  }
+}
+
+async function open(page: Page, change: (s: ReturnType<typeof base>) => void = () => {}, hash = '') {
   const state = base()
   change(state)
   const sent: any[] = []
@@ -44,45 +55,144 @@ async function open(page: Page, change: (s: ReturnType<typeof base>) => void = (
     state.auth.logged_in = false
     return r.fulfill({ json: {} })
   })
-  await page.goto('/')
+  await page.route('**/api/history*', (r) => r.fulfill({ json: history() }))
+  // The page must use its own dialogs, never the browser's.
+  page.on('dialog', (d) => {
+    throw new Error(`native dialog: ${d.message()}`)
+  })
+  await page.goto('/' + hash)
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
   return { state, sent }
 }
 
-test('shows status', async ({ page }) => {
+test('shows the audio status', async ({ page }) => {
   await open(page)
   await expect(page.getByText('Locked')).toBeVisible()
+  await expect(page.getByText('Receiving', { exact: true })).toBeVisible()
+  // Levels live on their own tab.
+  await expect(page.getByRole('meter')).toHaveCount(0)
+})
+
+test('meters are grouped in banks of eight', async ({ page }) => {
+  await open(page, (s) => {
+    s.audio.rx = Array.from({ length: 20 }, (_, i) => ({ name: String(i + 1).padStart(2, '0'), peak_db: i ? null : -12.3 }))
+    s.audio.tx = []
+  }, '#meters')
+  await expect(page.getByRole('meter', { name: 'Input 01 level' })).toHaveAttribute('aria-valuenow', '-12.3')
+  await expect(page.getByRole('meter')).toHaveCount(20)
+  await expect(page.getByRole('group', { name: /Inputs from the network/ })).toHaveCount(3)
+  await expect(page.getByRole('group', { name: 'Inputs from the network 17–20' }).getByRole('meter')).toHaveCount(4)
+  await expect(page.getByText('No channels.')).toBeVisible()
+})
+
+test('shows the device health on the monitoring tab', async ({ page }) => {
+  await open(page)
+  await page.getByRole('tab', { name: 'Monitoring' }).click()
+  await expect(page).toHaveURL(/#monitor$/)
   await expect(page.getByText('39.5 °C')).toBeVisible()
   await expect(page.getByText('1.8 W')).toBeVisible()
   await expect(page.getByText('1.5 µs')).toBeVisible()
   await expect(page.getByText('00:1d:c1:01:02:03', { exact: true })).toBeVisible()
   await expect(page.getByText('1 d 1 h')).toBeVisible()
-  await expect(page.getByRole('meter', { name: 'Input RX 1 level' })).toHaveAttribute('aria-valuenow', '-12.3')
-  await expect(page.getByText('Receiving', { exact: true })).toBeVisible()
+  await expect(page.getByRole('meter', { name: 'Input RX 1 level' })).toBeHidden()
+})
+
+test('the tab survives a reload', async ({ page }) => {
+  await open(page, () => {}, '#monitor')
+  await expect(page.getByRole('tab', { name: 'Monitoring' })).toHaveAttribute('aria-selected', 'true')
+  await page.reload()
+  await expect(page.getByRole('tab', { name: 'Monitoring' })).toHaveAttribute('aria-selected', 'true')
+  await page.getByRole('tab', { name: 'Meters' }).click()
+  await expect(page).toHaveURL(/#meters$/)
+  await expect(page.getByRole('meter', { name: 'Input RX 1 level' })).toBeVisible()
+  await page.getByRole('tab', { name: 'Audio' }).click()
+  await expect(page.getByLabel('Source RX 1')).toHaveText('mixer · 01')
+})
+
+test('charts are drawn from the history', async ({ page }) => {
+  await open(page, () => {}, '#monitor')
+  const charts = page.getByRole('figure')
+  await expect(charts).toHaveCount(9)
+  await expect(page.getByRole('figure', { name: 'Clock offset' }).locator('canvas')).toBeVisible()
+  await expect(page.getByRole('figure', { name: 'Clock offset' })).toContainText('100 ns')
+  await expect(page.getByRole('figure', { name: 'USB dropouts and resyncs' })).toContainText('Dropouts 1')
+  // A brief undervoltage within the range is flagged.
+  await expect(page.locator('span').filter({ hasText: 'Low supply voltage' })).toBeVisible()
+})
+
+test('time picker: quick and absolute ranges', async ({ page }) => {
+  await open(page, () => {}, '#monitor')
+  const pick = page.getByRole('button', { name: /Last 15 minutes/ })
+  await pick.click()
+  const drop = page.getByRole('dialog', { name: 'Time range' })
+  await drop.getByRole('button', { name: 'Last 5 minutes' }).click()
+  await expect(drop).toBeHidden()
+  await expect(page.getByRole('button', { name: /Last 5 minutes/ })).toBeVisible()
+
+  await page.getByRole('button', { name: /Last 5 minutes/ }).click()
+  const from = drop.getByLabel('From')
+  const to = drop.getByLabel('To')
+  const time = (s: number) => new Date(s * 1000).toLocaleTimeString('en-GB', { hour12: false })
+  await from.fill('99:99')
+  await drop.getByRole('button', { name: 'Apply time range' }).click()
+  await expect(drop.getByRole('alert')).toHaveText('Write the time as HH:MM:SS.')
+  await from.fill(time(now - 60))
+  await to.fill(time(now - 120))
+  await drop.getByRole('button', { name: 'Apply time range' }).click()
+  await expect(drop.getByRole('alert')).toHaveText('"To" must be after "From".')
+  await from.fill(time(now - 90))
+  await to.fill(time(now - 30))
+  await drop.getByRole('button', { name: 'Apply time range' }).click()
+  await expect(page.getByRole('button', { name: `${time(now - 90)} – ${time(now - 30)}` })).toBeVisible()
+
+  // Escape closes the panel; the live button comes back to the last 15 minutes.
+  await page.getByRole('button', { name: `${time(now - 90)} – ${time(now - 30)}` }).click()
+  await page.keyboard.press('Escape')
+  await expect(drop).toBeHidden()
+  await page.getByRole('button', { name: 'Back to the last 15 minutes' }).click()
+  await expect(page.getByRole('button', { name: /Last 15 minutes/ })).toBeVisible()
+})
+
+test('dragging on a chart zooms in', async ({ page }) => {
+  await open(page, () => {}, '#monitor')
+  const plot = page.getByRole('figure', { name: 'Clock offset' }).locator('.u-over')
+  const box = (await plot.boundingBox())!
+  await page.mouse.move(box.x + box.width * 0.3, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width * 0.6, box.y + box.height / 2, { steps: 8 })
+  await page.mouse.up()
+  await expect(page.getByRole('button', { name: /\d\d:\d\d:\d\d – \d\d:\d\d:\d\d/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Back to the last 15 minutes' })).toBeVisible()
+})
+
+test('a missing history is reported', async ({ page }) => {
+  await page.route('**/api/history*', (r) => r.fulfill({ status: 500, json: { error: 'x' } }))
+  await page.route('**/api/state', (r) => r.fulfill({ json: base() }))
+  await page.goto('/#monitor')
+  await expect(page.getByText('Cannot read the history from the Raspberry Pi.')).toBeVisible()
 })
 
 test('a lost leader is not shown as locked', async ({ page }) => {
-  await open(page, (s) => (s.clock.port_state = 'Listening'))
+  await open(page, (s) => (s.clock.port_state = 'Listening'), '#monitor')
   await expect(page.getByText('No clock')).toBeVisible()
   await expect(page.getByText('Listening: no leader found')).toBeVisible()
   await expect(page.getByText('Locked')).toBeHidden()
 })
 
 test('leading counts as having a clock', async ({ page }) => {
-  await open(page, (s) => (s.clock.port_state = 'Master'))
+  await open(page, (s) => (s.clock.port_state = 'Master'), '#monitor')
   await expect(page.getByText('Locked')).toBeVisible()
   await expect(page.getByText('Leading')).toBeVisible()
 })
 
 test('nothing can be changed before logging in', async ({ page }) => {
   const { sent } = await open(page)
-  await expect(page.getByLabel('Source RX 1')).toBeDisabled()
   await expect(page.getByLabel('Mode', { exact: true })).toBeDisabled()
   await expect(page.getByRole('button', { name: 'Restart audio' })).toBeDisabled()
   expect(sent).toEqual([])
 })
 
-test('log in, change a source and log out', async ({ page }) => {
+test('log in and log out', async ({ page }) => {
   const { sent } = await open(page)
   await page.getByRole('button', { name: 'Log in' }).click()
   await page.getByLabel('Password').fill('wrong one')
@@ -92,23 +202,17 @@ test('log in, change a source and log out', async ({ page }) => {
   await page.getByRole('dialog').getByRole('button', { name: 'Log in' }).click()
   await expect(page.getByRole('dialog')).toBeHidden()
 
-  const rx2 = page.getByLabel('Source RX 2')
-  await rx2.selectOption({ label: 'mixer · Vocals <b>' })
-  await expect(page.getByText('Searching')).toBeVisible()
-  await expect(rx2).toBeEnabled()
-  await page.getByLabel('Source RX 1').selectOption({ label: 'None' })
-  await expect.poll(() => sent).toEqual([
-    { cmd: 'subscribe', rx: 2, channel: 'Vocals <b>', device: 'mixer' },
-    { cmd: 'unsubscribe', rx: 1 },
-  ])
+  const mode = page.getByLabel('Mode', { exact: true })
+  await expect(mode).toBeEnabled()
   await page.getByRole('button', { name: 'Log out' }).click()
-  await expect(rx2).toBeDisabled()
+  await expect(mode).toBeDisabled()
+  expect(sent).toEqual([])
 })
 
 test('an open list is not disturbed by updates', async ({ page }) => {
   await open(page, (s) => (s.auth.logged_in = true))
-  const handle = await page.getByLabel('Source RX 1').elementHandle()
-  await page.getByLabel('Source RX 1').focus()
+  const handle = await page.getByLabel('Mode', { exact: true }).elementHandle()
+  await page.getByLabel('Mode', { exact: true }).focus()
   await page.waitForTimeout(1500)
   expect(await handle!.evaluate((e) => e.isConnected && e === document.activeElement)).toBe(true)
 })
@@ -116,21 +220,83 @@ test('an open list is not disturbed by updates', async ({ page }) => {
 test('mode changes ask first', async ({ page }) => {
   const { sent } = await open(page, (s) => (s.auth.logged_in = true))
   const mode = page.getByLabel('Mode', { exact: true })
-  page.once('dialog', (d) => d.dismiss())
+  const ask = page.getByRole('dialog', { name: 'Change mode' })
   await mode.selectOption('tone')
+  await expect(ask).toContainText('Change the mode?')
+  await ask.getByRole('button', { name: 'Cancel' }).click()
+  await expect(mode).toHaveValue('loopback')
+  await mode.selectOption('tone')
+  await page.keyboard.press('Escape')
+  await expect(ask).toBeHidden()
   await expect(mode).toHaveValue('loopback')
   expect(sent).toEqual([])
-  page.once('dialog', (d) => d.accept())
   await mode.selectOption('tone')
+  await ask.getByRole('button', { name: 'Change mode' }).click()
   await expect.poll(() => sent).toEqual([{ cmd: 'set_mode', mode: 'tone' }])
 })
 
-test('a source that left the network is still shown', async ({ page }) => {
+test('restarting asks first', async ({ page }) => {
+  const { sent } = await open(page, (s) => (s.auth.logged_in = true))
+  await page.getByRole('button', { name: 'Restart audio' }).click()
+  const ask = page.getByRole('dialog', { name: 'Restart audio' })
+  await expect(ask).toContainText('Restart the audio?')
+  await ask.getByRole('button', { name: 'Restart audio' }).click()
+  await expect.poll(() => sent).toEqual([{ cmd: 'restart' }])
+  await expect(ask).toBeHidden()
+})
+
+test('changes the number of channels', async ({ page }) => {
+  const { sent } = await open(page, (s) => (s.auth.logged_in = true))
+  const rx = page.getByLabel('From the network', { exact: true })
+  const tx = page.getByLabel('To the network', { exact: true })
+  const apply = page.getByRole('button', { name: 'Apply' })
+  await expect(rx).toHaveValue('2')
+  await expect(apply).toBeDisabled()
+  await rx.fill('65')
+  await expect(apply).toBeDisabled()
+  await rx.fill('64')
+  await tx.fill('0')
+  await apply.click()
+  await page.getByRole('dialog', { name: 'Apply' }).getByRole('button', { name: 'Apply' }).click()
+  await expect.poll(() => sent).toEqual([{ cmd: 'set_channels', rx: 64, tx: 0 }])
+})
+
+test('channel counts can be typed and erased with the keyboard', async ({ page }) => {
+  await open(page, (s) => (s.auth.logged_in = true))
+  const rx = page.getByLabel('From the network', { exact: true })
+  await rx.click()
+  await rx.press('End')
+  await rx.press('Backspace')
+  await expect(rx).toHaveValue('')
+  // The page refreshes every 300 ms; the field must keep what the user typed.
+  await page.waitForTimeout(700)
+  await expect(rx).toHaveValue('')
+  await rx.pressSequentially('16')
+  await page.waitForTimeout(700)
+  await expect(rx).toHaveValue('16')
+  await expect(page.getByRole('button', { name: 'Apply' })).toBeEnabled()
+})
+
+test('USB mode caps the channels', async ({ page }) => {
   await open(page, (s) => {
+    s.auth.logged_in = true
+    s.audio.mode = 'usb'
+  })
+  await page.getByLabel('From the network', { exact: true }).fill('28')
+  await expect(page.getByRole('button', { name: 'Apply' })).toBeDisabled()
+})
+
+test('routing is shown but cannot be changed', async ({ page }) => {
+  await open(page, (s) => {
+    s.auth.logged_in = true
     s.audio.devices = []
     s.audio.rx[0].source.state = 'searching'
   })
-  await expect(page.getByLabel('Source RX 1')).toHaveValue(JSON.stringify(['mixer', '01']))
+  await expect(page.getByLabel('Source RX 1')).toHaveText('mixer · 01')
+  await expect(page.getByLabel('Source RX 2')).toHaveText('None')
+  await expect(page.getByText('Searching', { exact: true })).toBeVisible()
+  await expect(page.locator('main select, main option').filter({ hasText: 'mixer' })).toHaveCount(0)
+  await expect(page.getByText('Routing is changed from Dante Controller.')).toBeVisible()
 })
 
 test('problems are visible', async ({ page }) => {
@@ -141,8 +307,9 @@ test('problems are visible', async ({ page }) => {
     s.system.throttled.undervoltage = true
   })
   await expect(page.getByText('The audio service is not running.')).toBeVisible()
+  await page.getByRole('tab', { name: 'Monitoring' }).click()
   await expect(page.getByText('The clock service is not running.')).toBeVisible()
-  await expect(page.getByText('Low supply voltage')).toBeVisible()
+  await expect(page.getByRole('alert').filter({ hasText: 'Low supply voltage' })).toBeVisible()
   await expect(page.getByText('sudo pi-dante set-password')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Log in' })).toBeHidden()
 })
@@ -166,7 +333,7 @@ test('USB streams', async ({ page }) => {
   })
   await expect(page.getByText('-12.3 ppm')).toBeVisible()
   await expect(page.getByText('Not available')).toBeVisible()
-  await expect(page.locator('dt:has-text("Dropouts") + dd').first()).toHaveText('7')
+  await expect(page.getByRole('row', { name: /Dropouts/ })).toHaveText(/Dropouts\s*7\s*0/)
 })
 
 for (const [width, name] of [[360, 'phone'], [1280, 'desktop']] as const) {
@@ -175,6 +342,10 @@ for (const [width, name] of [[360, 'phone'], [1280, 'desktop']] as const) {
     await open(page, (s) => (s.auth.logged_in = true))
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
     await page.screenshot({ path: `test-results/${name}.png`, fullPage: true })
+    await page.getByRole('tab', { name: 'Monitoring' }).click()
+    await expect(page.getByRole('figure').first().locator('canvas')).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
+    await page.screenshot({ path: `test-results/${name}-monitor.png`, fullPage: true })
   })
 }
 
@@ -183,6 +354,7 @@ test.describe('Spanish', () => {
   test('follows the browser language', async ({ page }) => {
     await open(page)
     await expect(page.getByText('Entradas desde la red')).toBeVisible()
+    await page.getByRole('tab', { name: 'Monitorización' }).click()
     await expect(page.getByText('39,5 °C')).toBeVisible()
   })
 })

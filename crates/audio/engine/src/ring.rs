@@ -29,6 +29,9 @@ impl MediaRing {
     /// Write interleaved frames starting at `pos`.
     pub fn write(&self, pos: usize, interleaved: &[i32]) {
         let n = self.channels.len();
+        if n == 0 {
+            return;
+        }
         for (i, frame) in interleaved.chunks_exact(n).enumerate() {
             for (ch, s) in self.channels.iter().zip(frame) {
                 ch[pos.wrapping_add(i) & self.mask].store(*s, Ordering::Relaxed);
@@ -39,6 +42,9 @@ impl MediaRing {
     /// Read interleaved frames and replace them with silence, so stale audio never repeats.
     pub fn take(&self, pos: usize, interleaved: &mut [i32]) {
         let n = self.channels.len();
+        if n == 0 {
+            return;
+        }
         for (i, frame) in interleaved.chunks_exact_mut(n).enumerate() {
             for (ch, s) in self.channels.iter().zip(frame) {
                 *s = ch[pos.wrapping_add(i) & self.mask].swap(0, Ordering::Relaxed);

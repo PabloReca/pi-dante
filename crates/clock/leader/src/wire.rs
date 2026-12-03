@@ -80,6 +80,17 @@ fn message<const N: usize>(control: u8, mac: Mac, sequence: u16) -> [u8; N] {
     b
 }
 
+/// Whether a Sync comes from another pi-dante: same stratum and the same deliberately poor variance.
+pub fn sync_from_pi_dante(b: &[u8]) -> bool {
+    b.len() >= SYNC_LEN && b[HEADER + 27] == STRATUM && b[HEADER + 34..HEADER + 36] == VARIANCE.to_be_bytes()
+}
+
+/// Whether to stop leading on hearing `peer`. Real devices always win; between two pi-dante
+/// the lower MAC address leads, so they do not take turns forever.
+pub fn yield_to(own: Mac, peer: Mac, peer_is_pi_dante: bool) -> bool {
+    !peer_is_pi_dante || peer < own
+}
+
 pub fn sync(mac: Mac, sequence: u16, t: Timestamp) -> [u8; SYNC_LEN] {
     let mut m = message::<SYNC_LEN>(SYNC, mac, sequence);
     let b = &mut m[HEADER..];
@@ -126,6 +137,17 @@ mod tests {
     use super::*;
 
     const ME: Mac = [1, 2, 3, 4, 5, 6];
+
+    #[test]
+    fn recognises_another_pi_dante() {
+        let m = sync(ME, 1, Timestamp::from_ns(0));
+        assert!(sync_from_pi_dante(&m));
+        let mut real = m;
+        real[HEADER + 34..HEADER + 36].copy_from_slice(&(-4000i16).to_be_bytes());
+        assert!(!sync_from_pi_dante(&real));
+        assert!(yield_to(ME, [9; 6], false), "a real device always wins");
+        assert!(yield_to(ME, [0; 6], true) && !yield_to(ME, [9; 6], true), "the lower address leads");
+    }
 
     #[test]
     fn messages_parse_back() {

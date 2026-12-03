@@ -20,6 +20,8 @@ export interface Stream {
 }
 export interface Audio {
   name: string
+  max_channels: number
+  max_usb_channels: number
   version: string
   mode: Mode
   sample_rate: number
@@ -90,6 +92,14 @@ export class ApiError extends Error {
 }
 
 async function request(path: string, body?: unknown) {
+  if (import.meta.env.MODE === 'demo') {
+    const { demo } = await import('./demo')
+    try {
+      return await demo(path, body)
+    } catch (e: any) {
+      throw new ApiError(e.status ?? 400, e.message)
+    }
+  }
   const r = await fetch(path, {
     method: body === undefined ? 'GET' : 'POST',
     headers: body === undefined ? {} : { 'content-type': 'application/json' },
@@ -101,7 +111,26 @@ async function request(path: string, body?: unknown) {
   return data
 }
 
+/** The last hour, one point per second, as columns. */
+export interface History {
+  t: number[]
+  cores: (number | null)[][]
+  temperature_c: (number | null)[]
+  power_w: (number | null)[]
+  memory_used: (number | null)[]
+  rx_bps: (number | null)[]
+  tx_bps: (number | null)[]
+  undervoltage: boolean[]
+  offset_ns: (number | null)[]
+  delay_ns: (number | null)[]
+  drift_in_ppm: (number | null)[]
+  drift_out_ppm: (number | null)[]
+  xruns: (number | null)[]
+  resyncs: (number | null)[]
+}
+
 export const getState = (): Promise<State> => request('/api/state')
+export const getHistory = (since = 0): Promise<History> => request(`/api/history?since=${since}`)
 export const login = (password: string) => request('/api/login', { password })
 export const logout = () => request('/api/logout', {})
 export const control = (body: object) => request('/api/control', body)

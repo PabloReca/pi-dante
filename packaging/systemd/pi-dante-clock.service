@@ -1,5 +1,5 @@
 [Unit]
-Description=pi-dante network clock (PTP follower)
+Description=pi-dante network clock (follows, and leads while no other device does)
 Wants=network-online.target
 After=network-online.target
 Conflicts=statime-inferno.service
@@ -9,7 +9,7 @@ StartLimitIntervalSec=0
 [Service]
 # Also needed right after installing, before the first boot.
 ExecStartPre=+/usr/bin/systemd-tmpfiles --create pi-dante.conf
-ExecStart=/usr/bin/pi-dante clock
+ExecStart=/usr/bin/pi-dante clock --auto-lead
 Restart=always
 RestartSec=2
 Nice=-10

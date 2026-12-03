@@ -10,7 +10,7 @@ mod usb;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use clock::{Clock, SAMPLE_RATE};
-use config::Config;
+use config::{Channels, Config, MAX_CHANNELS, MAX_USB_CHANNELS};
 use follow::follow;
 use inferno_aoip::device_server::{DeviceServer, ExternalBufferParameters, Sample, Settings, SubscriptionStatus};
 use log::{info, warn};
@@ -60,6 +60,11 @@ enum Command {
     Clock {
         #[arg(long, default_value = "/etc/pi-dante/clock.toml")]
         config: PathBuf,
+        /// Give the clock while no other device does, and hand it over when one appears.
+        #[arg(long)]
+        auto_lead: bool,
+        #[arg(long, default_value = "eth0")]
+        interface: String,
     },
     /// Use this computer's own clock instead of the network clock. For tests without other devices.
     LabClock {
@@ -140,7 +145,7 @@ fn spawn(name: &str, realtime: bool, f: impl FnOnce() + Send + 'static) {
 async fn main() {
     let command = Args::parse().command;
     #[cfg(target_os = "linux")]
-    if let Command::Clock { config } = &command {
+    if let Command::Clock { config, auto_lead: false, .. } = &command {
         let config = statime_linux::initialize_logging_parse_config(config);
         return statime_linux::daemon::run_daemon(config).await;
     }
@@ -158,12 +163,12 @@ async fn main() {
             pi_dante_web::serve(&listen, options).await.map_err(|e| format!("{listen}: {e}"))
         }
         #[cfg(target_os = "linux")]
-        Command::Lead { interface, socket, status_socket } => lead(interface, socket, status_socket).await,
+        Command::Lead { interface, socket, status_socket } => lead(interface, socket, status_socket).await.map(|_| ()),
         Command::LabClock { socket } => lab_clock(socket),
         Command::SetPassword { file } => set_password(&file),
         Command::Usb { action, config } => usb_command(action, &config),
         #[cfg(target_os = "linux")]
-        Command::Clock { .. } => unreachable!(),
+        Command::Clock { config, interface, .. } => clock_auto(config, interface).await,
     };
     if let Err(e) = result {
         eprintln!("{e}");
@@ -198,7 +203,8 @@ fn set_password(file: &Path) -> Result<(), String> {
 }
 
 #[cfg(target_os = "linux")]
-async fn lead(interface: String, clock_socket: PathBuf, status_socket: PathBuf) -> Result<(), String> {
+/// Returns whether another leader took over, rather than being told to stop.
+async fn lead(interface: String, clock_socket: PathBuf, status_socket: PathBuf) -> Result<bool, String> {
     use std::sync::atomic::{AtomicBool, Ordering};
     let stop = Arc::new(AtomicBool::new(false));
     let options = pi_dante_leader::Options { interface, clock_socket, status_socket: Some(status_socket) };
@@ -218,10 +224,64 @@ async fn lead(interface: String, clock_socket: PathBuf, status_socket: PathBuf) 
     match outcome {
         Ok(Ok(o)) => {
             info!("leader: {o:?}");
-            Ok(())
+            Ok(o == pi_dante_leader::Outcome::Replaced)
         }
         Ok(Err(e)) => Err(format!("leader: {e}")),
         Err(_) => Err("leader: stopped unexpectedly".into()),
+    }
+}
+
+/// How long the follower may go without a leader before the Pi gives the clock itself.
+#[cfg(target_os = "linux")]
+const NO_LEADER: Duration = Duration::from_secs(15);
+
+/// Follow the network clock; lead while nobody else does; follow again when a better leader appears.
+#[cfg(target_os = "linux")]
+async fn clock_auto(config: PathBuf, interface: String) -> Result<(), String> {
+    use tokio::signal::unix::{signal, SignalKind};
+    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut terminate = signal(SignalKind::terminate()).expect("signal");
+    let mut interrupt = signal(SignalKind::interrupt()).expect("signal");
+    loop {
+        let mut follower = tokio::process::Command::new(&me)
+            .arg("clock")
+            .arg("--config")
+            .arg(&config)
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|e| format!("cannot start the clock follower: {e}"))?;
+        info!("following the network clock");
+        let mut heard = Instant::now();
+        loop {
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+                _ = terminate.recv() => { let _ = follower.kill().await; return Ok(()) }
+                _ = interrupt.recv() => { let _ = follower.kill().await; return Ok(()) }
+                r = follower.wait() => {
+                    warn!("clock follower stopped: {r:?}");
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    break;
+                }
+            }
+            let state = pi_dante_control::read_clock(Path::new(pi_dante_control::CLOCK_SOCKET)).await.ok();
+            let state = state.as_ref().and_then(|c| c["instance"]["port_ds"][0]["port_state"].as_str().map(str::to_owned));
+            if matches!(state.as_deref(), Some("Slave" | "Uncalibrated")) {
+                heard = Instant::now();
+            } else if heard.elapsed() > NO_LEADER {
+                info!("no clock leader for {} s: giving the clock", NO_LEADER.as_secs());
+                let _ = follower.kill().await;
+                let _ = follower.wait().await;
+                match lead(interface.clone(), "/tmp/ptp-usrvclock".into(), pi_dante_control::CLOCK_SOCKET.into()).await {
+                    Ok(true) => break,
+                    Ok(false) => return Ok(()),
+                    Err(e) => {
+                        warn!("{e}");
+                        tokio::time::sleep(Duration::from_secs(2)).await;
+                        break;
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -243,12 +303,13 @@ fn systemctl(args: &[&str]) {
 }
 
 fn usb_command(action: UsbAction, config: &Path) -> Result<(), String> {
-    let gadget = |channels| gadget::Gadget::new("/sys", channels);
+    let gadget = |n: Channels| gadget::Gadget::new("/sys", n.rx, n.tx);
+    let any = Channels { rx: 2, tx: 2 };
     match action {
         UsbAction::Enable | UsbAction::Disable => {
             let on = matches!(action, UsbAction::Enable);
             let changed = gadget::edit_boot(Path::new(BOOT_CONFIG), on)?;
-            systemctl(&[if on { "enable" } else { "disable" }, "pi-dante-usb.service"]);
+            systemctl(&[if on { "enable" } else { "disable" }, "pi-dante-usb.service", "pi-dante-usb.path"]);
             println!("{}", if changed { "done; reboot to apply" } else { "already set" });
             if on {
                 println!("Warning: do not connect a computer while the Pi is powered by PoE unless the cable or HAT keeps both 5 V supplies apart.");
@@ -256,14 +317,14 @@ fn usb_command(action: UsbAction, config: &Path) -> Result<(), String> {
             Ok(())
         }
         UsbAction::Start => {
-            let channels = Config::load(config)?.channels;
+            let channels = Config::load(config)?.counts();
             let _ = std::process::Command::new("modprobe").arg("libcomposite").status();
             let serial = fs::read_to_string("/proc/device-tree/serial-number").unwrap_or_default();
             gadget(channels).start(serial.trim_end_matches('\0'))
         }
-        UsbAction::Stop => gadget(2).stop().map_err(|e| e.to_string()),
+        UsbAction::Stop => gadget(any).stop().map_err(|e| e.to_string()),
         UsbAction::Status => {
-            let g = gadget(2);
+            let g = gadget(any);
             println!("controller: {}", g.controller().as_deref().unwrap_or("none (port not in peripheral mode)"));
             println!("sound card: {}", if g.running() { "running" } else { "stopped" });
             println!("computer: {}", g.state().as_deref().unwrap_or("unknown"));
@@ -276,6 +337,20 @@ fn usb_command(action: UsbAction, config: &Path) -> Result<(), String> {
 struct Levels {
     rx: Vec<f64>,
     tx: Vec<f64>,
+}
+
+/// Interleaved frames of `from` channels as `to` channels: extra ones dropped, missing ones silent.
+fn remap(block: &[i32], from: usize, to: usize) -> Vec<i32> {
+    if from == to {
+        return block.to_vec();
+    }
+    let frames = if from == 0 { 0 } else { block.len() / from };
+    let mut out = vec![0; frames * to];
+    for f in 0..frames {
+        let n = from.min(to);
+        out[f * to..f * to + n].copy_from_slice(&block[f * from..f * from + n]);
+    }
+    out
 }
 
 fn decibels(peak: f64) -> Option<f64> {
@@ -321,6 +396,8 @@ impl Daemon {
             .collect();
         AudioStatus {
             name: self.config.name.clone(),
+            max_channels: MAX_CHANNELS,
+            max_usb_channels: MAX_USB_CHANNELS,
             version: env!("CARGO_PKG_VERSION").into(),
             mode: self.config.mode,
             sample_rate: SAMPLE_RATE,
@@ -342,7 +419,7 @@ impl Daemon {
         let fail = |e: String| (Response { error: Some(e), ..Default::default() }, false);
         let ok = |restart| (Response::default(), restart);
         let check = |rx: usize| match rx {
-            1.. if rx <= self.config.channels => Ok(rx - 1),
+            1.. if rx <= self.config.rx_channels => Ok(rx - 1),
             _ => Err(format!("there is no receive channel {rx}")),
         };
         match request {
@@ -367,7 +444,11 @@ impl Daemon {
                 }
                 Err(e) => fail(e),
             },
-            Request::SetMode { mode } => match self.config.save_mode(mode) {
+            Request::SetMode { mode } => match self.config.counts().check(mode).and_then(|_| self.config.save_mode(mode)) {
+                Ok(()) => ok(true),
+                Err(e) => fail(e),
+            },
+            Request::SetChannels { rx, tx } => match self.config.save_channels(Channels { rx, tx }) {
                 Ok(()) => ok(true),
                 Err(e) => fail(e),
             },
@@ -381,14 +462,19 @@ type Call = (Request, oneshot::Sender<Response>);
 async fn run(config: Config, record: Option<PathBuf>) {
     let settings = Settings::new("pi-dante", "pi-dante", None, &config.inferno_settings());
     let mut server = DeviceServer::start(settings).await;
-    let rx: &'static Arc<MediaRing> = Box::leak(Box::new(Arc::new(MediaRing::new(config.channels, RING_FRAMES))));
-    let tx: &'static Arc<MediaRing> = Box::leak(Box::new(Arc::new(MediaRing::new(config.channels, RING_FRAMES))));
+    let rx: &'static Arc<MediaRing> = Box::leak(Box::new(Arc::new(MediaRing::new(config.rx_channels, RING_FRAMES))));
+    let tx: &'static Arc<MediaRing> = Box::leak(Box::new(Arc::new(MediaRing::new(config.tx_channels, RING_FRAMES))));
     let valid = Arc::new(RwLock::new(true));
     let start = Arc::new(OnceLock::new());
     let (rx_start, rx_started) = oneshot::channel();
     let (tx_start, tx_started) = oneshot::channel();
-    server.receive_to_external_buffer(buffers(rx, &valid), rx_started, Default::default(), None).await;
-    server.transmit_from_external_buffer(buffers(tx, &valid), tx_started, Default::default(), None).await;
+    // A direction with no channels is left out.
+    if rx.channels() > 0 {
+        server.receive_to_external_buffer(buffers(rx, &valid), rx_started, Default::default(), None).await;
+    }
+    if tx.channels() > 0 {
+        server.transmit_from_external_buffer(buffers(tx, &valid), tx_started, Default::default(), None).await;
+    }
     for s in &config.subscriptions {
         server.subscribe(s.rx - 1, &s.channel, &s.device).await;
     }
@@ -506,7 +592,7 @@ fn start_audio(
     }
     match config.mode {
         Mode::Tone => {
-            let (ring, clock, hz, ch) = (tx.clone(), Clock::new(server, start.clone()), config.tone_hz, config.channels);
+            let (ring, clock, hz, ch) = (tx.clone(), Clock::new(server, start.clone()), config.tone_hz, config.tx_channels);
             spawn("tone", true, move || {
                 let w = 2.0 * std::f64::consts::PI * hz / SAMPLE_RATE as f64;
                 follow(clock, TX_LEAD.wrapping_neg(), RING_FRAMES / 2, |from, to| {
@@ -523,10 +609,12 @@ fn start_audio(
         Mode::Loopback => {
             let (input, output, clock) = (rx.clone(), tx.clone(), Clock::new(server, start.clone()));
             spawn("loopback", true, move || {
+                let (ni, no) = (input.channels(), output.channels());
                 follow(clock, 96, RING_FRAMES / 2, |from, to| {
-                    let mut block = vec![0; to.wrapping_sub(from) * input.channels()];
+                    let frames = to.wrapping_sub(from);
+                    let mut block = vec![0; frames * ni];
                     input.take(from, &mut block);
-                    output.write(from.wrapping_add(TX_LEAD), &block);
+                    output.write(from.wrapping_add(TX_LEAD), &remap(&block, ni, no));
                 })
             });
         }
@@ -534,9 +622,13 @@ fn start_audio(
         Mode::Usb => {
             let latency = (config.latency_ms * SAMPLE_RATE as f64 / 1000.0) as usize;
             let (d, c, r, s) = (config.device.clone(), Clock::new(server, start.clone()), tx.clone(), capture.clone());
-            spawn("capture", true, move || usb::capture(d, latency, c, r, s));
+            if r.channels() > 0 {
+                spawn("capture", true, move || usb::capture(d, latency, c, r, s));
+            }
             let (d, c, r, s) = (config.device.clone(), Clock::new(server, start.clone()), rx.clone(), playback.clone());
-            spawn("playback", true, move || usb::playback(d, latency, c, r, s));
+            if r.channels() > 0 {
+                spawn("playback", true, move || usb::playback(d, latency, c, r, s));
+            }
         }
         #[cfg(not(target_os = "linux"))]
         Mode::Usb => warn!("USB mode needs Linux"),

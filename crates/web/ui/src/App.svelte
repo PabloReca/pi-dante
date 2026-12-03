@@ -1,12 +1,24 @@
 <script lang="ts">
-  import { ApiError, control, getState, login, logout, type Channel, type Mode, type State, type Stream } from './api'
-  import { bits, bytes, clockTime, duration, fixed, identity } from './format'
+  import { ApiError, control, getState, login, logout, type Mode, type State, type Stream } from './api'
+  import { duration, fixed } from './format'
   import { t } from './i18n'
-  import Meter from './Meter.svelte'
+  import Meters from './Meters.svelte'
+  import Monitor from './Monitor.svelte'
+  import Confirm, { ask } from './Confirm.svelte'
 
   const MODES: Mode[] = ['usb', 'loopback', 'tone']
 
   let data = $state<State | null>(null)
+  const TABS = ['audio', 'meters', 'monitor'] as const
+  type Tab = (typeof TABS)[number]
+  const tabOf = (): Tab => TABS.find((x) => location.hash === `#${x}`) ?? 'audio'
+  const tabName = (x: Tab) => (x === 'audio' ? t.tabAudio : x === 'meters' ? t.tabMeters : t.tabMonitor)
+  let tab = $state<Tab>(tabOf())
+  $effect(() => {
+    const follow = () => (tab = tabOf())
+    addEventListener('hashchange', follow)
+    return () => removeEventListener('hashchange', follow)
+  })
   let offline = $state(false)
   let message = $state('')
   let busy = $state(false)
@@ -73,28 +85,42 @@
     await refresh()
   }
 
-  const key = (device: string, channel: string) => JSON.stringify([device, channel])
+  let rxCount = $state<number | null>(null)
+  let txCount = $state<number | null>(null)
+  let maxCount = $derived(audio ? (audio.mode === 'usb' ? audio.max_usb_channels : audio.max_channels) : 0)
+  let countsChanged = $derived(
+    !!audio && rxCount !== null && txCount !== null && (rxCount !== audio.rx.length || txCount !== audio.tx.length),
+  )
+  let countsValid = $derived(
+    rxCount !== null && txCount !== null && rxCount >= 0 && txCount >= 0 && rxCount <= maxCount && txCount <= maxCount && rxCount + txCount > 0,
+  )
+  // Follow the device until the user edits a field.
+  let countsEdited = $state(false)
+  $effect(() => {
+    if (audio && !countsEdited) {
+      rxCount = audio.rx.length
+      txCount = audio.tx.length
+    }
+  })
 
-  function choose(rx: number, value: string) {
-    if (!value) return send({ cmd: 'unsubscribe', rx })
-    const [device, channel] = JSON.parse(value)
-    return send({ cmd: 'subscribe', rx, channel, device })
+  async function setChannels() {
+    if (!(await ask(t.confirmChannels, t.apply))) return
+    await send({ cmd: 'set_channels', rx: rxCount, tx: txCount })
+    countsEdited = false
   }
-
-  /** The chosen source may be off the network, so it may be missing from the list. */
-  const missing = (c: Channel) =>
-    !!c.source && !audio!.devices.some((d) => d.name === c.source!.device && d.channels.includes(c.source!.channel))
 
   function setMode(mode: Mode, select: HTMLSelectElement) {
-    if (confirm(t.confirmMode)) send({ cmd: 'set_mode', mode })
-    else select.value = audio!.mode
+    ask(t.confirmMode, t.changeMode).then((ok) => {
+      if (ok) send({ cmd: 'set_mode', mode })
+      else select.value = audio!.mode
+    })
   }
 
-  const portState = (s: string | null) =>
-    s === 'Slave' ? t.following : s === 'Listening' ? t.listening : s === 'Master' ? t.leading : (s ?? '–')
+  const BANK = 8
+  const banks = <T,>(list: T[]) => Array.from({ length: Math.ceil(list.length / BANK) }, (_, b) => list.slice(b * BANK, b * BANK + BANK))
+  const stateColor = { receiving: 'text-ok', failed: 'text-bad', searching: 'text-warn', connecting: 'text-warn' }
 
   const streamState = (s: Stream) => (s.active ? t.streaming : s.open ? t.idle : t.notOpen)
-  const average = (v: number[]) => v.reduce((a, b) => a + b, 0) / (v.length || 1)
 
   let alerts = $derived.by(() => {
     const x = sys?.throttled
@@ -104,169 +130,144 @@
   })
 </script>
 
-<header>
-  <h1>{audio?.name ?? 'pi-dante'}</h1>
-  {#if audio}
-    <span class="pill" class:ok={locked} class:bad={!locked}>{locked ? t.locked : t.noClock}</span>
-  {/if}
-  <span class="grow"></span>
-  {#if data?.auth.logged_in}
-    <button onclick={leave}>{t.logout}</button>
-  {:else if data?.auth.password_set}
-    <button class="primary" onclick={() => dialog.showModal()}>{t.login}</button>
-  {/if}
-</header>
-
-{#if offline}<p class="notice bad" role="alert">{t.offline}</p>{/if}
-{#if message}<p class="notice bad" role="alert">{message}</p>{/if}
-{#each alerts as a}<p class="notice warn" role="alert">{a}</p>{/each}
-{#if data && !data.auth.password_set}
-  <p class="notice">{t.noPassword}</p>
-{:else if data && !data.auth.logged_in}
-  <p class="notice">{t.loginHint}</p>
-{/if}
-
-{#if data}
-  <main>
-    <section class="wide">
-      <h2>{t.inputs}</h2>
-      {#if audio}
-        {#each audio.rx as c, i}
-          <div class="row">
-            <span class="name">{c.name}</span>
-            <select
-              aria-label="{t.source} {c.name}"
-              disabled={!canEdit}
-              value={c.source ? key(c.source.device, c.source.channel) : ''}
-              onchange={(e) => choose(i + 1, e.currentTarget.value)}
-            >
-              <option value="">{t.none}</option>
-              {#if missing(c)}
-                <option value={key(c.source!.device, c.source!.channel)}>{c.source!.device} · {c.source!.channel}</option>
-              {/if}
-              {#each audio.devices as d}
-                <optgroup label={d.name}>
-                  {#each d.channels as ch}<option value={key(d.name, ch)}>{d.name} · {ch}</option>{/each}
-                </optgroup>
-              {/each}
-            </select>
-            <span class="state {c.source?.state ?? ''}">{c.source ? t[c.source.state] : ''}</span>
-            <Meter db={c.peak_db} label="{t.input} {c.name} {t.level}" />
-          </div>
-        {/each}
-      {:else}
-        <p class="muted">{t.audioDown}</p>
-      {/if}
-    </section>
-
+<div class="mx-auto max-w-6xl p-4">
+  <header class="mb-4 flex items-center gap-3">
+    <h1 class="m-0 text-2xl font-bold [overflow-wrap:anywhere]">{audio?.name ?? 'pi-dante'}</h1>
     {#if audio}
-      <section class="wide">
-        <h2>{t.outputs}</h2>
-        {#each audio.tx as c}
-          <div class="row">
-            <span class="name">{c.name}</span>
-            <span class="grow"></span>
-            <Meter db={c.peak_db} label="{t.output} {c.name} {t.level}" />
-          </div>
-        {/each}
-        <p class="muted">{t.outputsHint}</p>
-      </section>
-
-      <section>
-        <h2>{t.mode}</h2>
-        <div class="line">
-          <select aria-label={t.mode} disabled={!canEdit} value={audio.mode} onchange={(e) => setMode(e.currentTarget.value as Mode, e.currentTarget)}>
-            {#each MODES as m}<option value={m}>{t[m]}</option>{/each}
-          </select>
-          <button disabled={!canEdit} onclick={() => confirm(t.confirmRestart) && send({ cmd: 'restart' })}>{t.restart}</button>
-        </div>
-        <p class="muted">{t.modeHint}</p>
-        <dl>
-          <dt>{t.latency}</dt><dd>{fixed(audio.latency_ms, 1)} ms</dd>
-          <dt>{t.uptime}</dt><dd>{duration(audio.uptime_s)}</dd>
-        </dl>
-      </section>
+      <span class="rounded-full border px-2.5 py-0.5 text-sm {locked ? 'text-ok' : 'text-bad'}">{locked ? t.locked : t.noClock}</span>
     {/if}
-
-    <section>
-      <h2>{t.clock}</h2>
-      {#if clock}
-        <dl>
-          <dt>{t.state}</dt><dd>{portState(clock.port_state)}</dd>
-          <dt>{t.leader}</dt><dd class="mono">{clock.port_state === 'Slave' ? identity(clock.leader) : '–'}</dd>
-          <dt>{t.offset}</dt><dd>{clock.port_state === 'Slave' ? clockTime(clock.offset) : '–'}</dd>
-          <dt>{t.delay}</dt><dd>{clock.port_state === 'Slave' ? clockTime(clock.delay) : '–'}</dd>
-        </dl>
-      {:else}
-        <p class="muted">{t.clockDown}</p>
-      {/if}
-    </section>
-
-    {#if audio?.usb}
-      <section>
-        <h2>{t.usbAudio}</h2>
-        {#each [[t.fromComputer, audio.usb.capture], [t.toComputer, audio.usb.playback]] as [label, s]}
-          {@const stream = s as Stream}
-          <dl>
-            <dt>{label}</dt><dd>{streamState(stream)}</dd>
-            <dt>{t.drift}</dt><dd>{stream.active ? `${fixed(stream.drift_ppm, 1)} ppm` : '–'}</dd>
-            <dt>{t.resyncs}</dt><dd>{stream.resyncs}</dd>
-            <dt>{t.xruns}</dt><dd>{stream.xruns}</dd>
-          </dl>
-        {/each}
-      </section>
+    <span class="grow"></span>
+    {#if data?.auth.logged_in}
+      <button class="btn" onclick={leave}>{t.logout}</button>
+    {:else if data?.auth.password_set}
+      <button class="btn btn-primary" onclick={() => dialog.showModal()}>{t.login}</button>
     {/if}
+  </header>
 
-    {#if sys}
-      <section>
-        <h2>{t.device}</h2>
-        <dl>
-          {#if sys.cores.length}
-            <dt>{t.processor}</dt>
-            <dd>
-              <span class="cores" aria-hidden="true">{#each sys.cores as c}<i style:height="{Math.max(6, c)}%"></i>{/each}</span>
-              {fixed(average(sys.cores), 0)} %
-            </dd>
-            <dt>{t.frequency}</dt>
-            <dd>
-              {sys.cpu_mhz ? `${sys.cpu_mhz} MHz` : '–'}
-            </dd>
+  {#if offline}<p class="notice border-l-bad" role="alert">{t.offline}</p>{/if}
+  {#if message}<p class="notice border-l-bad" role="alert">{message}</p>{/if}
+  {#each alerts as a}<p class="notice border-l-warn" role="alert">{a}</p>{/each}
+  {#if data && !data.auth.password_set}
+    <p class="notice">{t.noPassword}</p>
+  {:else if data && !data.auth.logged_in}
+    <p class="notice">{t.loginHint}</p>
+  {/if}
+
+  {#if data}
+    <div class="mb-4 flex gap-1 border-b border-line" role="tablist">
+      {#each TABS as x}
+        <a
+          role="tab"
+          href="#{x}"
+          aria-selected={tab === x}
+          class="-mb-px border-b-2 px-4 py-2 no-underline {tab === x ? 'border-accent text-ink' : 'border-transparent text-muted hover:text-ink'}"
+        >{tabName(x)}</a>
+      {/each}
+    </div>
+
+    {#if tab === 'monitor'}
+      <Monitor {data} />
+    {:else if !audio}
+      <p class="notice border-l-bad">{t.audioDown}</p>
+    {:else if tab === 'meters'}
+      <Meters {audio} />
+    {:else}
+      <main class="grid gap-4">
+        <div class="grid grid-cols-[repeat(auto-fit,minmax(min(18rem,100%),1fr))] items-start gap-4">
+          <section class="card">
+            <h2 class="card-title">{t.mode}</h2>
+            <div class="flex flex-wrap gap-2">
+              <select class="field" aria-label={t.mode} disabled={!canEdit} value={audio.mode} onchange={(e) => setMode(e.currentTarget.value as Mode, e.currentTarget)}>
+                {#each MODES as m}<option value={m}>{t[m]}</option>{/each}
+              </select>
+              <button class="btn" disabled={!canEdit} onclick={async () => (await ask(t.confirmRestart, t.restart)) && send({ cmd: 'restart' })}>{t.restart}</button>
+            </div>
+            <p class="mt-3 mb-3 text-sm text-muted">{t.modeHint}</p>
+            <dl class="kv">
+              <dt>{t.latency}</dt><dd>{fixed(audio.latency_ms, 1)} ms</dd>
+              <dt>{t.uptime}</dt><dd>{duration(audio.uptime_s)}</dd>
+            </dl>
+          </section>
+
+          <section class="card">
+            <h2 class="card-title">{t.channels}</h2>
+            <div class="flex flex-wrap items-end gap-2">
+              <label class="grid gap-1 text-sm text-muted">{t.rxCount}<input class="field w-24" type="number" min="0" max={maxCount} step="1" disabled={!canEdit} bind:value={rxCount} oninput={() => (countsEdited = true)} /></label>
+              <label class="grid gap-1 text-sm text-muted">{t.txCount}<input class="field w-24" type="number" min="0" max={maxCount} step="1" disabled={!canEdit} bind:value={txCount} oninput={() => (countsEdited = true)} /></label>
+              <button class="btn btn-primary" disabled={!canEdit || !countsChanged || !countsValid} onclick={setChannels}>{t.apply}</button>
+            </div>
+            <p class="mt-3 mb-0 text-sm text-muted">{t.channelsHint.replace('{max}', String(audio.max_channels)).replace('{usb}', String(audio.max_usb_channels))}</p>
+          </section>
+
+          {#if audio.usb}
+            <section class="card">
+              <h2 class="card-title">{t.usbAudio}</h2>
+              <table class="w-full text-sm tabular-nums">
+                <thead>
+                  <tr class="text-left text-muted">
+                    <th class="pb-1 font-normal"></th>
+                    <th class="pb-1 text-right font-semibold text-ink">{t.fromComputer}</th>
+                    <th class="pb-1 text-right font-semibold text-ink">{t.toComputer}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {#each [[t.state, streamState], [t.drift, (x: Stream) => (x.active ? `${fixed(x.drift_ppm, 1)} ppm` : '–')], [t.resyncs, (x: Stream) => String(x.resyncs)], [t.xruns, (x: Stream) => String(x.xruns)]] as [label, show]}
+                    {@const f = show as (x: Stream) => string}
+                    <tr>
+                      <th class="py-0.5 text-left font-normal text-muted">{label}</th>
+                      <td class="py-0.5 text-right">{f(audio.usb.capture)}</td>
+                      <td class="py-0.5 text-right">{f(audio.usb.playback)}</td>
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+            </section>
           {/if}
-          {#if sys.memory}<dt>{t.memory}</dt><dd>{bytes(sys.memory.used)} / {bytes(sys.memory.total)}</dd>{/if}
-          {#if sys.disk}<dt>{t.disk}</dt><dd>{bytes(sys.disk.used)} / {bytes(sys.disk.total)}</dd>{/if}
-          {#if sys.temperature_c !== null}<dt>{t.temperature}</dt><dd>{fixed(sys.temperature_c, 1)} °C</dd>{/if}
-          {#if sys.fan_rpm !== null}<dt>{t.fan}</dt><dd>{fixed(sys.fan_rpm, 0)} rpm</dd>{/if}
-          {#if sys.power_w !== null}<dt>{t.power}</dt><dd>{fixed(sys.power_w, 1)} W</dd>{/if}
-          {#if sys.uptime_s !== null}<dt>{t.uptime}</dt><dd>{duration(sys.uptime_s)}</dd>{/if}
-        </dl>
-        {#if sys.model}<p class="muted">{sys.model}</p>{/if}
-      </section>
+        </div>
 
-      <section>
-        <h2>{t.network}</h2>
-        {#each sys.network as n}
-          <dl>
-            <dt class="mono">{n.name}</dt>
-            <dd>{n.up ? `${n.address ?? '–'}${n.mbps ? ` · ${n.mbps} Mb/s` : ''}` : t.down}</dd>
-            {#if n.up}
-              <dt>↓ / ↑</dt><dd>{bits(n.rx_bps)} / {bits(n.tx_bps)}</dd>
-              <dt>{t.errors}</dt><dd>{n.errors}</dd>
-            {/if}
-          </dl>
-        {/each}
-      </section>
+        <section class="card">
+          <h2 class="card-title">{t.inputs}</h2>
+          {#if audio.rx.length}
+            <div class="grid grid-cols-[repeat(auto-fill,minmax(min(17rem,100%),1fr))] gap-3">
+              {#each banks(audio.rx) as bank}
+                <ul class="m-0 list-none rounded-md border border-line p-0">
+                  {#each bank as c}
+                    <li class="flex items-center gap-3 border-t border-line px-3 py-1.5 text-sm first:border-t-0">
+                      <span class="w-6 tabular-nums">{c.name}</span>
+                      <span class="min-w-0 flex-1 truncate {c.source ? '' : 'text-muted'}" aria-label="{t.source} {c.name}">{c.source ? `${c.source.device} · ${c.source.channel}` : t.none}</span>
+                      <span class="text-xs {c.source ? stateColor[c.source.state] : ''}">{c.source ? t[c.source.state] : ''}</span>
+                      <span class="size-2 rounded-full {c.peak_db !== null ? 'bg-ok' : 'bg-well'}" title={t.signal}></span>
+                    </li>
+                  {/each}
+                </ul>
+              {/each}
+            </div>
+          {:else}
+            <p class="text-muted">{t.noChannels}</p>
+          {/if}
+          <p class="mt-3 mb-0 text-sm text-muted">{t.inputsHint}</p>
+        </section>
+
+        <section class="card">
+          <h2 class="card-title">{t.outputs}</h2>
+          <p class="m-0">{audio.tx.length ? t.outputsCount.replace('{n}', String(audio.tx.length)).replace('{last}', audio.tx[audio.tx.length - 1].name) : t.noChannels}</p>
+          <p class="mt-2 mb-0 text-sm text-muted">{t.outputsHint}</p>
+        </section>
+      </main>
     {/if}
-  </main>
-  <footer>pi-dante {data.version} · {t.unofficial}</footer>
-{/if}
+    <footer class="my-5 text-center text-sm text-muted">pi-dante {data.version} · {t.unofficial}</footer>
+  {/if}
+</div>
+
+<Confirm />
 
 <dialog bind:this={dialog} aria-label={t.login}>
-  <form onsubmit={submit}>
-    <label>{t.password}<input type="password" autocomplete="current-password" bind:value={password} required /></label>
-    {#if loginError}<p class="notice bad" role="alert">{loginError}</p>{/if}
-    <div class="line end">
-      <button type="button" onclick={() => dialog.close()}>{t.cancel}</button>
-      <button class="primary">{t.login}</button>
+  <form class="grid gap-4" onsubmit={submit}>
+    <label class="grid gap-1">{t.password}<input class="field" type="password" autocomplete="current-password" bind:value={password} required /></label>
+    {#if loginError}<p class="notice m-0 border-l-bad" role="alert">{loginError}</p>{/if}
+    <div class="flex justify-end gap-2">
+      <button class="btn" type="button" onclick={() => dialog.close()}>{t.cancel}</button>
+      <button class="btn btn-primary">{t.login}</button>
     </div>
   </form>
 </dialog>

@@ -10,8 +10,9 @@ Turn a Raspberry Pi 5 into a USB audio interface for audio-over-IP networks, com
 |---|---|
 | Network audio, 2x2 at 48 kHz | Tested between two instances with a simulated clock |
 | USB audio, following the computer's clock | Tested with a virtual sound card, also 100 ppm off |
-| PTPv1 clock (leader, for tests) | Tested against our own follower |
-| Web UI and API | Tested in a browser and end to end |
+| PTPv1 clock: leads while no other device does | Leads on a network without a leader and Dante Virtual Soundcard follows it; handing over to a real leader not tested yet |
+| Web UI and API: audio, meters in banks of 8, monitoring charts (last hour) | Tested in a browser and end to end |
+| Channels: 0 to 64 each way over the network, up to 27 over USB | Unit tests; network counts not tested with real Dante hardware yet |
 | PTPv1 clock (follower) | Starts and waits for a leader; not tested with one yet in this version |
 | USB-C to a Mac, Pi on PoE | Shows up as one sound card at 480 Mbit/s; audio not tested yet |
 | Real Dante hardware, Windows, long runs | **Not tested yet** |
@@ -19,7 +20,7 @@ Turn a Raspberry Pi 5 into a USB audio interface for audio-over-IP networks, com
 ## Requirements
 
 - Raspberry Pi 5, Raspberry Pi OS Lite (64-bit, Debian 13)
-- A PTPv1 clock leader on the network, such as a hardware Dante device
+- Ideally a hardware Dante device as clock leader. Without one, the Pi gives the clock itself.
 
 ## Install
 
@@ -52,15 +53,11 @@ The card shows up as one device named "pi-dante". That needs the one-clock kerne
 
 **Power:** on PoE, the Pi 5 puts its 5 V on the USB-C port. A USB cable then joins two 5 V supplies, and a Mac did not connect at all. It worked only after removing the protection MOSFET marked G73 next to the USB-C port, which cuts that path (the Pi can then no longer be powered over USB-C). That is a board modification at your own risk.
 
-### Without a clock leader
+### Clock leader
 
-Software such as Dante Virtual Soundcard needs a leader. For tests, the Pi can be one:
+The Pi follows the network clock. If no device gives a clock for 15 seconds, the Pi gives it, so software such as Dante Virtual Soundcard still works. It hands the clock over as soon as a real device leads, since it announces itself as a poor clock; choose the leader in Dante Controller on that device. Between two pi-dante, the one with the lower MAC address leads.
 
-```sh
-sudo systemctl start pi-dante-leader
-```
-
-It stops when it hears another leader, and it does not start at boot. Do not use it on a network with real equipment.
+Its clock uses software timestamps: fine for software devices, not as good as a hardware leader.
 
 ## Build
 
