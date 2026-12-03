@@ -129,7 +129,18 @@ export interface History {
   resyncs: (number | null)[]
 }
 
+/** One line of the services' logs (seconds since 1970). */
+export interface LogLine {
+  t: number
+  service: string
+  level: 'error' | 'warn' | 'info' | 'debug' | 'trace'
+  target: string
+  message: string
+}
+
 export const getState = (): Promise<State> => request('/api/state')
+export const getLogs = (since: number, until?: number, limit = 1000): Promise<{ lines: LogLine[]; limit: number }> =>
+  request(`/api/logs?since=${since}${until === undefined ? '' : `&until=${until}`}&limit=${limit}`)
 export const getHistory = (since = 0): Promise<History> => request(`/api/history?since=${since}`)
 export const login = (password: string) => request('/api/login', { password })
 export const logout = () => request('/api/logout', {})

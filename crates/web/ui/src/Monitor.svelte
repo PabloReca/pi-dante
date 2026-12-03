@@ -1,6 +1,7 @@
 <script lang="ts">
   import { getHistory, type History, type State } from './api'
   import Chart from './Chart.svelte'
+  import Logs from './Logs.svelte'
   import TimePicker, { type Range } from './TimePicker.svelte'
   import { bits, bytes, clockTime, duration, fixed, identity } from './format'
   import { t } from './i18n'
@@ -79,7 +80,8 @@
 
   const ns = (v: number) => clockTime(v * 2 ** 32)
   const pct = (v: number) => `${fixed(v, 0)} %`
-  const C = ['#c8102e', '#3f3f46', '#d97706', '#0e7490']
+  // Neutral colours: red is kept for problems.
+  const C = ['#2563eb', '#0d9488', '#d97706', '#7c3aed']
   let sys = $derived(data.system)
   let clock = $derived(data.clock)
   let audio = $derived(data.audio)
@@ -156,6 +158,8 @@
     <Chart onzoom={zoom} title={t.memory} t={view.t} lines={[{ label: t.memory, color: C[1] }]} values={[view.memory]} format={bytes} min={0} max={sys.memory?.total} />
   </div>
 {/if}
+
+<Logs {range} />
 
 <section class="card mt-4">
   <h2 class="card-title">{t.device}</h2>

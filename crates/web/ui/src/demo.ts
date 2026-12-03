@@ -119,11 +119,34 @@ function history(since: number): History {
   }
 }
 
+/** Plausible log lines: start-up, the clock, now and then a USB hiccup. */
+function logs(since: number, until: number) {
+  const out = []
+  const said = [
+    ['clock', 'info', 'statime::port::slave', 'Measurement: offset -132 ns, delay 11.2 µs'],
+    ['audio', 'info', 'pi_dante::usb', 'capture: drift -3.2 ppm, 0 resyncs, 0 dropouts'],
+    ['web', 'info', 'pi_dante_web', 'GET /api/state 200'],
+    ['audio', 'warn', 'pi_dante::usb', 'capture: host stopped sending'],
+    ['clock', 'info', 'pi_dante_leader', '9 delay answers in the last 30 s'],
+    ['audio', 'error', 'inferno_aoip::device_server::flows_tx', 'tx lag of 635 samples detected, or media clock jumped, dropout occurs!'],
+  ] as const
+  for (let t = Math.ceil(since / 7) * 7; t <= until; t += 7) {
+    const i = (t / 7) % 23
+    const [service, level, target, message] = said[i < 15 ? i % 3 : i < 21 ? 4 : i === 21 ? 3 : 5]
+    out.push({ t: t + 0.123, service, level, target, message })
+  }
+  return { lines: out.slice(-1000), limit: 1000 }
+}
+
 export async function demo(path: string, body?: any) {
   await new Promise((r) => setTimeout(r, 60))
   if (path === '/api/state') return state()
   if (path.startsWith('/api/history')) return history(Number(new URL(path, location.href).searchParams.get('since') ?? 0))
   if (path === '/api/control') return control(body)
+  if (path.startsWith('/api/logs')) {
+    const q = new URL(path, location.href).searchParams
+    return logs(Number(q.get('since') ?? 0), Number(q.get('until') ?? Date.now() / 1000))
+  }
   if (path === '/api/login') {
     if (body.password !== 'demo1234') throw Object.assign(new Error('wrong password'), { status: 401 })
     loggedIn = true

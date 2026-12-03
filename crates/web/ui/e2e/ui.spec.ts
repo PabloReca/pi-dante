@@ -34,6 +34,12 @@ const history = () => {
   }
 }
 
+const logLines = () => [
+  { t: now - 30, service: 'clock', level: 'info', target: 'pi_dante_leader', message: 'giving the clock' },
+  { t: now - 20, service: 'audio', level: 'warn', target: 'pi_dante::usb', message: 'capture: host stopped sending' },
+  { t: now - 10, service: 'audio', level: 'error', target: 'inferno_aoip::flows_tx', message: 'tx lag of 635 samples detected' },
+]
+
 async function open(page: Page, change: (s: ReturnType<typeof base>) => void = () => {}, hash = '') {
   const state = base()
   change(state)
@@ -57,6 +63,7 @@ async function open(page: Page, change: (s: ReturnType<typeof base>) => void = (
     return r.fulfill({ json: {} })
   })
   await page.route('**/api/history*', (r) => r.fulfill({ json: history() }))
+  await page.route('**/api/logs*', (r) => r.fulfill({ json: { limit: 1000, lines: logLines() } }))
   // The page must use its own dialogs, never the browser's.
   page.on('dialog', (d) => {
     throw new Error(`native dialog: ${d.message()}`)
@@ -282,6 +289,36 @@ test('the oscillator goes to all outputs or the chosen ones', async ({ page }) =
     { cmd: 'set_tone', on: true, channels: [2] },
     { cmd: 'set_tone', on: true, channels: [1, 2] },
   ])
+})
+
+test('logs: newest first, filtered by level, service and text', async ({ page }) => {
+  await open(page, () => {}, '#monitor')
+  const logs = page.getByRole('region', { name: 'Logs' })
+  const rows = logs.getByRole('row')
+  await expect(rows).toHaveCount(4)
+  await expect(rows.nth(1)).toContainText('tx lag of 635 samples detected')
+  await expect(rows.nth(1)).toContainText('inferno_aoip::flows_tx')
+  await expect(rows.nth(3)).toContainText('giving the clock')
+  await logs.getByLabel('Level').selectOption('warn')
+  await expect(rows).toHaveCount(3)
+  await logs.getByLabel('Level').selectOption('error')
+  await expect(rows).toHaveCount(2)
+  await logs.getByLabel('Level').selectOption('all')
+  await logs.getByLabel('Service').selectOption('clock')
+  await expect(rows).toHaveCount(2)
+  await logs.getByLabel('Service').selectOption('all')
+  await logs.getByLabel('Search').fill('HOST stopped')
+  await expect(rows).toHaveCount(2)
+  await expect(logs.getByText('1 of 3 lines')).toBeVisible()
+  await logs.getByLabel('Search').fill('nothing like this')
+  await expect(logs.getByText('No lines in this range.')).toBeVisible()
+})
+
+test('logs say why they are missing', async ({ page }) => {
+  await open(page, () => {}, '#monitor')
+  await page.route('**/api/logs*', (r) => r.fulfill({ status: 503, json: { error: 'No journal files were found.' } }))
+  await page.reload()
+  await expect(page.getByRole('alert').filter({ hasText: 'The logs cannot be read: No journal files were found.' })).toBeVisible()
 })
 
 test('switching to Monitoring moves nothing', async ({ page }) => {
