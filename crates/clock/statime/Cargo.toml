@@ -2,14 +2,22 @@
 name = "statime"
 readme = "README.md"
 description = "Precision Time Protocol implementation library for embedded and desktops"
-authors.workspace = true
-version.workspace = true
-edition.workspace = true
-license.workspace = true
-repository.workspace = true
-homepage.workspace = true
-publish.workspace = true
-rust-version.workspace = true
+authors = [
+    "David Venhoek <david@tweedegolf.com>",
+    "Folkert de Vries <folkert@tweedegolf.com>",
+    "Dion Dokter <dion@tweedegolf.com>",
+    "Ruben Nijveld <ruben@tweedegolf.com>",
+    "Bram Bruines <bram@tweedegolf.com>",
+    "Marlon Peeters <marlonpeeters@tweedegolf.com>",
+    "Rick van der Wal <rick@tweedegolf.com>",
+]
+version = "0.4.0"
+edition = "2021"
+license = "Apache-2.0 OR MIT"
+repository = "https://github.com/pendulum-project/statime"
+homepage = "https://github.com/pendulum-project/statime"
+publish = false
+rust-version = "1.67"
 
 [features]
 default = ["std", "serde"]
