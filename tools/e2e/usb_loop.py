@@ -80,7 +80,12 @@ def main():
     assert a.poll() is None, "the daemon died"
     def frames(path):
         x = array.array("i")
-        data = path.read_bytes()
+        try:
+            data = path.read_bytes()
+        except OSError:
+            # Seen once in CI (ENODATA), cause unknown: say what the file was on.
+            subprocess.run(f"findmnt -T {path}; stat {path}; dmesg | tail -20", shell=True)
+            raise
         x.frombytes(data[: len(data) // 8 * 8])
         return x
 
