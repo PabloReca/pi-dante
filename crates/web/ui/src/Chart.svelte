@@ -39,7 +39,9 @@
 
   let box: HTMLDivElement
   let plot: uPlot | null = null
-  let width = $state(300)
+  // Measured before the first drawing, so the chart never jumps from a guessed width.
+  let width = $state(0)
+  const HEIGHT = 160
 
   const time = new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit', hour12: false })
   const css = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim()
@@ -53,7 +55,7 @@
     const axis = { stroke: css('--muted'), grid, ticks: { show: false }, font: '11px system-ui' }
     return {
       width,
-      height: 160,
+      height: HEIGHT,
       legend: { show: false },
       cursor: { sync: { key: 'pi-dante' }, points: { size: 6 }, drag: { x: true, y: false, setScale: false } },
       hooks: {
@@ -96,12 +98,13 @@
 
   $effect(() => {
     const data = [t, ...values] as uPlot.AlignedData
-    if (!plot) plot = new uPlot(options(), data, box)
-    else plot.setData(data)
+    // Hidden (another tab): wait until there is a width.
+    if (!plot && width > 0) plot = new uPlot(options(), data, box)
+    else plot?.setData(data)
   })
 
   $effect(() => {
-    plot?.setSize({ width, height: 160 })
+    if (width > 0) plot?.setSize({ width, height: HEIGHT })
   })
 
   $effect(() => () => {
@@ -120,5 +123,5 @@
       {/each}
     </span>
   </figcaption>
-  <div class="w-full overflow-hidden" bind:this={box} bind:clientWidth={width}></div>
+  <div class="h-40 w-full overflow-hidden" bind:this={box} bind:clientWidth={width}></div>
 </figure>

@@ -1,12 +1,11 @@
 <script lang="ts">
-  import { ApiError, control, getState, login, logout, type Mode, type State, type Stream } from './api'
+  import { ApiError, control, getState, login, logout, type State, type Stream } from './api'
   import { duration, fixed } from './format'
   import { t } from './i18n'
   import Meters from './Meters.svelte'
   import Monitor from './Monitor.svelte'
   import Confirm, { ask } from './Confirm.svelte'
-
-  const MODES: Mode[] = ['usb', 'loopback', 'tone']
+  import Logo from './Logo.svelte'
 
   let data = $state<State | null>(null)
   const TABS = ['audio', 'meters', 'monitor'] as const
@@ -87,7 +86,7 @@
 
   let rxCount = $state<number | null>(null)
   let txCount = $state<number | null>(null)
-  let maxCount = $derived(audio ? (audio.mode === 'usb' ? audio.max_usb_channels : audio.max_channels) : 0)
+  let maxCount = $derived(audio ? (audio.usb ? audio.max_usb_channels : audio.max_channels) : 0)
   let countsChanged = $derived(
     !!audio && rxCount !== null && txCount !== null && (rxCount !== audio.rx.length || txCount !== audio.tx.length),
   )
@@ -109,11 +108,21 @@
     countsEdited = false
   }
 
-  function setMode(mode: Mode, select: HTMLSelectElement) {
-    ask(t.confirmMode, t.changeMode).then((ok) => {
-      if (ok) send({ cmd: 'set_mode', mode })
-      else select.value = audio!.mode
-    })
+  // The switch moves at once; the device follows within a poll.
+  let toneWanted = $state<boolean | null>(null)
+  let toneOn = $derived(toneWanted ?? !!audio?.tone.on)
+  $effect(() => {
+    if (audio && toneWanted === audio.tone.on) toneWanted = null
+  })
+  async function setTone(on: boolean) {
+    toneWanted = on
+    message = ''
+    try {
+      await control({ cmd: 'set_tone', on })
+    } catch (e) {
+      toneWanted = null
+      message = (e as Error).message
+    }
   }
 
   const BANK = 8
@@ -132,6 +141,7 @@
 
 <div class="mx-auto max-w-6xl p-4">
   <header class="mb-4 flex items-center gap-3">
+    <Logo class="size-9 shrink-0" />
     <h1 class="m-0 text-2xl font-bold [overflow-wrap:anywhere]">{audio?.name ?? 'pi-dante'}</h1>
     {#if audio}
       <span class="rounded-full border px-2.5 py-0.5 text-sm {locked ? 'text-ok' : 'text-bad'}">{locked ? t.locked : t.noClock}</span>
@@ -165,28 +175,29 @@
       {/each}
     </div>
 
-    {#if tab === 'monitor'}
-      <Monitor {data} />
-    {:else if !audio}
-      <p class="notice border-l-bad">{t.audioDown}</p>
-    {:else if tab === 'meters'}
-      <Meters {audio} />
+    <div hidden={tab !== 'monitor'}><Monitor {data} /></div>
+    {#if !audio}
+      <p class="notice border-l-bad" hidden={tab === 'monitor'}>{t.audioDown}</p>
     {:else}
-      <main class="grid gap-4">
-        <div class="grid grid-cols-[repeat(auto-fit,minmax(min(18rem,100%),1fr))] items-start gap-4">
+      <div hidden={tab !== 'meters'}><Meters {audio} /></div>
+      <main class="grid gap-4" hidden={tab !== 'audio'}>
+        <div class="grid items-stretch gap-4 md:grid-cols-2">
           <section class="card">
-            <h2 class="card-title">{t.mode}</h2>
-            <div class="flex flex-wrap gap-2">
-              <select class="field" aria-label={t.mode} disabled={!canEdit} value={audio.mode} onchange={(e) => setMode(e.currentTarget.value as Mode, e.currentTarget)}>
-                {#each MODES as m}<option value={m}>{t[m]}</option>{/each}
-              </select>
-              <button class="btn" disabled={!canEdit} onclick={async () => (await ask(t.confirmRestart, t.restart)) && send({ cmd: 'restart' })}>{t.restart}</button>
-            </div>
-            <p class="mt-3 mb-3 text-sm text-muted">{t.modeHint}</p>
-            <dl class="kv">
-              <dt>{t.latency}</dt><dd>{fixed(audio.latency_ms, 1)} ms</dd>
-              <dt>{t.uptime}</dt><dd>{duration(audio.uptime_s)}</dd>
-            </dl>
+            <h2 class="card-title">{t.oscillator}</h2>
+            <button
+              class="group inline-flex cursor-pointer items-center gap-3 disabled:cursor-not-allowed disabled:opacity-60"
+              role="switch"
+              aria-checked={toneOn}
+              aria-label={t.oscillator}
+              disabled={!data.auth.logged_in}
+              onclick={() => setTone(!toneOn)}
+            >
+              <span class="relative h-6 w-11 rounded-full transition-colors duration-150 {toneOn ? 'bg-accent' : 'bg-line'}">
+                <span class="absolute top-0.5 left-0.5 size-5 rounded-full bg-white shadow transition-transform duration-150 {toneOn ? 'translate-x-5' : ''}"></span>
+              </span>
+              <span class="font-semibold {toneOn ? 'text-accent' : 'text-muted'}">{toneOn ? t.oscillatorOn : t.oscillatorOff}</span>
+            </button>
+            <p class="mt-3 mb-0 text-sm text-muted">{t.oscillatorHint.replace('{hz}', fixed(audio.tone.hz, 0)).replace('{db}', fixed(audio.tone.dbfs, 0))}</p>
           </section>
 
           <section class="card">
@@ -223,6 +234,14 @@
               </table>
             </section>
           {/if}
+          <section class="card">
+            <h2 class="card-title">{t.audioCard}</h2>
+            <dl class="kv mb-3">
+              <dt>{t.latency}</dt><dd>{fixed(audio.latency_ms, 1)} ms</dd>
+              <dt>{t.uptime}</dt><dd>{duration(audio.uptime_s)}</dd>
+            </dl>
+            <button class="btn" disabled={!canEdit} onclick={async () => (await ask(t.confirmRestart, t.restart)) && send({ cmd: 'restart' })}>{t.restart}</button>
+          </section>
         </div>
 
         <section class="card">

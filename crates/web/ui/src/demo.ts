@@ -6,8 +6,8 @@ const devices = [
   { name: 'WING', channels: Array.from({ length: 48 }, (_, i) => name(i)) },
   { name: 'DVS-Pablo', channels: ['01', '02'] },
 ]
-let mode: 'usb' | 'loopback' | 'tone' = 'usb'
-let counts = { rx: 32, tx: 16 }
+let tone = false
+let counts = { rx: 24, tx: 16 }
 let loggedIn = true
 const sources = new Map<number, { channel: string; device: string; since: number }>([
   [0, { channel: '01', device: 'WING', since: 0 }],
@@ -31,7 +31,7 @@ function state(): State {
       source: s && { channel: s.channel, device: s.device, state: receiving ? 'receiving' : 'connecting' },
     }
   })
-  const tx: Channel[] = Array.from({ length: counts.tx }, (_, i) => ({ name: name(i), peak_db: mode === 'loopback' ? rx[i]?.peak_db ?? null : level(i + 20, t) }))
+  const tx: Channel[] = Array.from({ length: counts.tx }, (_, i) => ({ name: name(i), peak_db: tone ? -20 : level(i + 20, t) }))
   const stream = (active: boolean) => ({ open: true, active, drift_ppm: -3.2 + Math.sin(t / 5000), resyncs: 0, xruns: 0 })
   return {
     system: {
@@ -44,14 +44,14 @@ function state(): State {
       network: [{ name: 'eth0', up: true, mbps: 1000, address: '192.168.10.108', rx_bps: 3.1e6, tx_bps: 2.9e6, errors: 0 }],
     },
     audio: {
-      name: 'pi-dante', max_channels: 64, max_usb_channels: 27, version: '0.3.1', mode, sample_rate: 48000,
+      name: 'pi-dante', max_channels: 64, max_usb_channels: 27, version: '0.5.0', tone: { on: tone, hz: 1000, dbfs: -20 }, sample_rate: 48000,
       latency_ms: 10, clock_ready: true, uptime_s: (t - began) / 1000, rx, tx,
-      usb: mode === 'usb' ? { capture: stream(true), playback: stream(true) } : null,
+      usb: { capture: stream(!tone), playback: stream(true) },
       devices,
     },
     clock: { port_state: 'Slave', identity: null, leader: [0, 29, 193, 1, 2, 3, 0, 0], offset: (120 + 80 * Math.sin(t / 300)) * 2 ** 32, delay: 11200 * 2 ** 32 },
     auth: { password_set: true, logged_in: loggedIn },
-    version: '0.3.1',
+    version: '0.5.0',
   }
 }
 
@@ -59,10 +59,8 @@ function control(b: any) {
   if (!loggedIn) throw Object.assign(new Error('log in first'), { status: 401 })
   if (b.cmd === 'subscribe') sources.set(b.rx - 1, { channel: b.channel, device: b.device, since: Date.now() })
   if (b.cmd === 'unsubscribe') sources.delete(b.rx - 1)
-  if (b.cmd === 'set_mode') {
-    if (b.mode === 'usb' && (counts.rx > 27 || counts.tx > 27)) throw new Error('USB mode allows up to 27 channels each way')
-    mode = b.mode
-  }
+  if (b.cmd === 'set_tone') tone = b.on
+  if (b.cmd === 'set_channels' && (b.rx > 27 || b.tx > 27)) throw new Error('the USB sound card allows up to 27 channels each way')
   if (b.cmd === 'set_channels') {
     counts = { rx: b.rx, tx: b.tx }
     for (const k of [...sources.keys()]) if (k >= b.rx) sources.delete(k)
@@ -87,10 +85,10 @@ function point(t: number) {
     undervoltage: false,
     offset_ns: wave(7, 120) + n(60),
     delay_ns: 11200 + wave(50, 300) + n(100),
-    drift_in_ppm: mode === 'usb' ? -3.2 + wave(300, 1) : null,
-    drift_out_ppm: mode === 'usb' ? -3.1 + wave(310, 1) : null,
-    xruns: mode === 'usb' ? xruns : null,
-    resyncs: mode === 'usb' ? xruns * 2 : null,
+    drift_in_ppm: -3.2 + wave(300, 1),
+    drift_out_ppm: -3.1 + wave(310, 1),
+    xruns,
+    resyncs: xruns * 2,
   }
 }
 

@@ -9,7 +9,7 @@ const base = () => ({
     network: [{ name: 'eth0', up: true, mbps: 1000, address: '10.0.0.5', rx_bps: 2.5e6, tx_bps: 2500, errors: 0 }],
   },
   audio: {
-    name: 'pi-dante', max_channels: 64, max_usb_channels: 27, version: '0.2.0', mode: 'loopback', sample_rate: 48000, latency_ms: 10, clock_ready: true, uptime_s: 3700,
+    name: 'pi-dante', max_channels: 64, max_usb_channels: 27, version: '0.2.0', tone: { on: false, hz: 1000, dbfs: -20 }, sample_rate: 48000, latency_ms: 10, clock_ready: true, uptime_s: 3700,
     rx: [
       { name: 'RX 1', peak_db: -12.3, source: { channel: '01', device: 'mixer', state: 'receiving' } },
       { name: 'RX 2', peak_db: null },
@@ -44,6 +44,7 @@ async function open(page: Page, change: (s: ReturnType<typeof base>) => void = (
     sent.push(body)
     if (body.cmd === 'subscribe') state.audio.rx[body.rx - 1].source = { channel: body.channel, device: body.device, state: 'searching' }
     if (body.cmd === 'unsubscribe') delete state.audio.rx[body.rx - 1].source
+    if (body.cmd === 'set_tone') state.audio.tone.on = body.on
     return r.fulfill({ json: {} })
   })
   await page.route('**/api/login', (r) => {
@@ -82,7 +83,7 @@ test('meters are grouped in banks of eight', async ({ page }) => {
   await expect(page.getByRole('meter')).toHaveCount(20)
   await expect(page.getByRole('group', { name: /Inputs from the network/ })).toHaveCount(3)
   await expect(page.getByRole('group', { name: 'Inputs from the network 17–20' }).getByRole('meter')).toHaveCount(4)
-  await expect(page.getByText('No channels.')).toBeVisible()
+  await expect(page.getByText('No channels.').filter({ visible: true })).toBeVisible()
 })
 
 test('shows the device health on the monitoring tab', async ({ page }) => {
@@ -187,7 +188,7 @@ test('leading counts as having a clock', async ({ page }) => {
 
 test('nothing can be changed before logging in', async ({ page }) => {
   const { sent } = await open(page)
-  await expect(page.getByLabel('Mode', { exact: true })).toBeDisabled()
+  await expect(page.getByRole('switch', { name: 'Oscillator' })).toBeDisabled()
   await expect(page.getByRole('button', { name: 'Restart audio' })).toBeDisabled()
   expect(sent).toEqual([])
 })
@@ -202,37 +203,70 @@ test('log in and log out', async ({ page }) => {
   await page.getByRole('dialog').getByRole('button', { name: 'Log in' }).click()
   await expect(page.getByRole('dialog')).toBeHidden()
 
-  const mode = page.getByLabel('Mode', { exact: true })
-  await expect(mode).toBeEnabled()
+  const tone = page.getByRole('switch', { name: 'Oscillator' })
+  await expect(tone).toBeEnabled()
   await page.getByRole('button', { name: 'Log out' }).click()
-  await expect(mode).toBeDisabled()
+  await expect(tone).toBeDisabled()
   expect(sent).toEqual([])
 })
 
-test('an open list is not disturbed by updates', async ({ page }) => {
+test('an open field is not disturbed by updates', async ({ page }) => {
   await open(page, (s) => (s.auth.logged_in = true))
-  const handle = await page.getByLabel('Mode', { exact: true }).elementHandle()
-  await page.getByLabel('Mode', { exact: true }).focus()
+  const field = page.getByLabel('From the network', { exact: true })
+  const handle = await field.elementHandle()
+  await field.focus()
   await page.waitForTimeout(1500)
   expect(await handle!.evaluate((e) => e.isConnected && e === document.activeElement)).toBe(true)
 })
 
-test('mode changes ask first', async ({ page }) => {
+test('the oscillator switches at once, without asking or restarting', async ({ page }) => {
   const { sent } = await open(page, (s) => (s.auth.logged_in = true))
-  const mode = page.getByLabel('Mode', { exact: true })
-  const ask = page.getByRole('dialog', { name: 'Change mode' })
-  await mode.selectOption('tone')
-  await expect(ask).toContainText('Change the mode?')
-  await ask.getByRole('button', { name: 'Cancel' }).click()
-  await expect(mode).toHaveValue('loopback')
-  await mode.selectOption('tone')
-  await page.keyboard.press('Escape')
-  await expect(ask).toBeHidden()
-  await expect(mode).toHaveValue('loopback')
-  expect(sent).toEqual([])
-  await mode.selectOption('tone')
-  await ask.getByRole('button', { name: 'Change mode' }).click()
-  await expect.poll(() => sent).toEqual([{ cmd: 'set_mode', mode: 'tone' }])
+  const tone = page.getByRole('switch', { name: 'Oscillator' })
+  await expect(tone).toHaveAttribute('aria-checked', 'false')
+  await expect(page.getByText('1,000 Hz at -20 dBFS on every output')).toBeVisible()
+  await tone.click()
+  // Before any answer from the device.
+  await expect(tone).toHaveAttribute('aria-checked', 'true', { timeout: 100 })
+  await expect(page.getByRole('dialog')).toBeHidden()
+  await expect(tone).toContainText('On')
+  await tone.click()
+  await expect(tone).toHaveAttribute('aria-checked', 'false', { timeout: 100 })
+  await expect.poll(() => sent).toEqual([{ cmd: 'set_tone', on: true }, { cmd: 'set_tone', on: false }])
+  // Still off after the next updates.
+  await page.waitForTimeout(800)
+  await expect(tone).toHaveAttribute('aria-checked', 'false')
+})
+
+test('a refused oscillator goes back and says why', async ({ page }) => {
+  await open(page, (s) => (s.auth.logged_in = true))
+  await page.route('**/api/control', (r) => r.fulfill({ status: 503, json: { error: 'audio is restarting' } }))
+  const tone = page.getByRole('switch', { name: 'Oscillator' })
+  await tone.click()
+  await expect(page.getByRole('alert').filter({ hasText: 'audio is restarting' })).toBeVisible()
+  await expect(tone).toHaveAttribute('aria-checked', 'false')
+})
+
+test('switching to Monitoring moves nothing', async ({ page }) => {
+  await open(page)
+  await page.getByRole('heading', { name: 'Inputs from the network' }).waitFor()
+  // Click and then watch every frame: where the charts end and how tall the first one is.
+  const watch = () =>
+    page.evaluate(async () => {
+      const seen = new Set<string>()
+      ;(document.querySelector('a[href="#monitor"]') as HTMLElement).click()
+      const end = performance.now() + 1500
+      while (performance.now() < end) {
+        await new Promise(requestAnimationFrame)
+        const fig = document.querySelector('figure')
+        const device = [...document.querySelectorAll('h2')].find((h) => h.textContent === 'Device')
+        seen.add(`${Math.round(fig?.getBoundingClientRect().height ?? -1)} ${Math.round(device?.getBoundingClientRect().top ?? -1)}`)
+      }
+      return [...seen]
+    })
+  expect(await watch()).toHaveLength(1)
+  // Away and back: the charts are kept, not rebuilt.
+  await page.getByRole('tab', { name: 'Audio' }).click()
+  expect(await watch()).toHaveLength(1)
 })
 
 test('restarting asks first', async ({ page }) => {
@@ -277,10 +311,10 @@ test('channel counts can be typed and erased with the keyboard', async ({ page }
   await expect(page.getByRole('button', { name: 'Apply' })).toBeEnabled()
 })
 
-test('USB mode caps the channels', async ({ page }) => {
+test('the USB sound card caps the channels', async ({ page }) => {
   await open(page, (s) => {
     s.auth.logged_in = true
-    s.audio.mode = 'usb'
+    s.audio.usb = { capture: { open: true, active: true, drift_ppm: 0, resyncs: 0, xruns: 0 }, playback: { open: true, active: true, drift_ppm: 0, resyncs: 0, xruns: 0 } }
   })
   await page.getByLabel('From the network', { exact: true }).fill('28')
   await expect(page.getByRole('button', { name: 'Apply' })).toBeDisabled()
@@ -325,7 +359,6 @@ test('reports a lost connection and recovers', async ({ page }) => {
 
 test('USB streams', async ({ page }) => {
   await open(page, (s) => {
-    s.audio.mode = 'usb'
     s.audio.usb = {
       capture: { open: true, active: true, drift_ppm: -12.34, resyncs: 1, xruns: 7 },
       playback: { open: false, active: false, drift_ppm: 0, resyncs: 0, xruns: 0 },
@@ -353,7 +386,7 @@ test.describe('Spanish', () => {
   test.use({ locale: 'es-ES' })
   test('follows the browser language', async ({ page }) => {
     await open(page)
-    await expect(page.getByText('Entradas desde la red')).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Entradas desde la red' })).toBeVisible()
     await page.getByRole('tab', { name: 'Monitorización' }).click()
     await expect(page.getByText('39,5 °C')).toBeVisible()
   })

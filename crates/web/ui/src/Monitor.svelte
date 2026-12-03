@@ -50,7 +50,8 @@
   /** Only the chosen range. */
   let view = $derived.by(() => {
     const h = history
-    if (!h || !h.t.length) return null
+    // Empty until the first answer: the charts are already in place, nothing moves later.
+    if (!h || !h.t.length) return { t: [], cores: [[]], temperature: [], power: [], memory: [], rx: [], tx: [], offset: [], delay: [], driftIn: [], driftOut: [], xruns: [], resyncs: [], undervoltage: false } as { t: number[]; cores: (number | null)[][]; [k: string]: any }
     const newest = h.t[h.t.length - 1]
     const [a, b] = 'last' in range ? [newest - range.last * 60, newest] : [range.from, range.to]
     let from = h.t.findIndex((x) => x >= a)
@@ -78,7 +79,7 @@
 
   const ns = (v: number) => clockTime(v * 2 ** 32)
   const pct = (v: number) => `${fixed(v, 0)} %`
-  const C = ['#5fd0a5', '#7aa7ff', '#e6b450', '#ee7a6b']
+  const C = ['#c8102e', '#3f3f46', '#d97706', '#0e7490']
   let sys = $derived(data.system)
   let clock = $derived(data.clock)
   let audio = $derived(data.audio)
@@ -103,13 +104,12 @@
 
 <div class="mb-3 flex flex-wrap items-center gap-2">
   <TimePicker bind:range oldest={history?.t[0] ?? 0} newest={history?.t.at(-1) ?? Math.floor(Date.now() / 1000)} />
-  {#if view?.undervoltage}<span class="ml-auto rounded-full border px-2.5 py-0.5 text-sm text-bad">{t.undervoltage}</span>{/if}
+  {#if !history?.t.length && !failed}<span class="text-sm text-muted">{t.collecting}</span>{/if}
+  {#if view.undervoltage}<span class="ml-auto rounded-full border px-2.5 py-0.5 text-sm text-bad">{t.undervoltage}</span>{/if}
 </div>
 
 {#if failed && !history}
   <p class="notice border-l-bad" role="alert">{t.noHistory}</p>
-{:else if !view}
-  <p class="text-muted">{t.collecting}</p>
 {:else}
   <div class="grid grid-cols-[repeat(auto-fit,minmax(min(24rem,100%),1fr))] gap-3">
     <Chart onzoom={zoom} title={t.clockOffset} t={view.t} lines={[{ label: t.offset, color: C[0] }]} values={[view.offset]} format={ns} />

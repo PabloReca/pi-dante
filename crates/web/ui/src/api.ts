@@ -1,4 +1,3 @@
-export type Mode = 'usb' | 'loopback' | 'tone'
 export type SourceState = 'searching' | 'connecting' | 'receiving' | 'failed'
 
 export interface Source {
@@ -23,7 +22,8 @@ export interface Audio {
   max_channels: number
   max_usb_channels: number
   version: string
-  mode: Mode
+  /** Test tone on every output, instead of the computer's audio. */
+  tone: { on: boolean; hz: number; dbfs: number }
   sample_rate: number
   latency_ms: number
   clock_ready: boolean
