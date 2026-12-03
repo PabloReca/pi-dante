@@ -28,11 +28,17 @@ for _ in $(seq 30); do $ENGINE exec pdt systemctl is-system-running 2>/dev/null 
 
 run "systemctl is-system-running || true; cat /usr/sbin/policy-rc.d 2>/dev/null || true"
 run 'apt-get update -q >/dev/null'
+# Two kernels with headers, as right after a kernel upgrade, and a dkms that only notes its calls.
+run 'mkdir -p /lib/modules/6.1-old/build /lib/modules/6.2-new/build
+     dpkg-divert --quiet --add --no-rename --divert /usr/sbin/dkms.real /usr/sbin/dkms
+     printf "#!/bin/sh\necho \"\$*\" >> /root/dkms.log\n" > /usr/sbin/dkms; chmod +x /usr/sbin/dkms'
 if [ -n "$OLD" ]; then
     echo "upgrade from $(run "dpkg-deb -f /old.deb Version"), with the USB sound card enabled"
     run 'apt-get install -y -q /old.deb; mkdir -p /boot/firmware; touch /boot/firmware/config.txt; pi-dante usb enable; sleep 4'
 fi
 run 'apt-get install -y -q /pi-dante.deb'
+echo "the one-clock USB module is built for every installed kernel, not only the running one"
+run 'cat /root/dkms.log; grep -q "^install pi-dante-uac2/1 -k 6.1-old$" /root/dkms.log; grep -q "^install pi-dante-uac2/1 -k 6.2-new$" /root/dkms.log'
 run 'pi-dante --version; systemd-analyze verify /usr/lib/systemd/system/pi-dante*.service /usr/lib/systemd/system/pi-dante-usb.path'
 run 'id pi-dante | grep -q audio'
 run 'systemctl is-enabled pi-dante'
