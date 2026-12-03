@@ -7,7 +7,7 @@ pub(crate) use sync_or_delay_req::*;
 
 use super::{
     common::{PortIdentity, WireTimestampV1},
-    datasets::{InternalDefaultDS, InternalParentDS},
+    datasets::InternalDefaultDS,
     messages::EnumConversionError,
     WireFormatError,
 };
@@ -64,16 +64,6 @@ impl TryFrom<u8> for PortType {
 pub(crate) struct Message {
     pub(crate) header: Header,
     pub(crate) body: MessageBody,
-}
-
-impl Message {
-    pub(crate) fn is_event(&self) -> bool {
-        use MessageBody::*;
-        match self.body {
-            Sync(_) | DelayReq(_) => true,
-            FollowUp(_) | DelayResp(_) /* | Management(_) */ => false,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,9 +142,6 @@ fn base_header(
 }
 
 impl Message {
-    pub(crate) fn header(&self) -> &Header {
-        &self.header
-    }
     /// The byte size on the wire of this message
     pub(crate) fn wire_size(&self) -> usize {
         self.header.wire_size() + self.body.wire_size()

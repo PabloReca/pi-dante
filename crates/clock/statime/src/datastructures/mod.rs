@@ -9,12 +9,6 @@ pub mod datasets;
 pub mod messages;
 pub mod messages_v1;
 
-/// Universal Message container supporting multiple PTP versions
-pub enum MessageV<'a> {
-    PTPv1(messages_v1::Message),
-    PTPv2(messages::Message<'a>),
-}
-
 #[derive(Clone, Debug)]
 pub(crate) enum WireFormatError {
     EnumConversionError,

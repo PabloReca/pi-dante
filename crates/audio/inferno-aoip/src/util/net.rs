@@ -19,11 +19,9 @@ impl ReceiveBuffer {
 
 pub struct UdpSocketWrapper {
   socket: Option<UdpSocket>,
-  listen_addr: Ipv4Addr,
   listen_port: u16,
   shutdown: Receiver<()>,
   dowork: bool,
-  recv_buff: [u8; PACKET_BUFFER_SIZE],
 }
 
 impl UdpSocketWrapper {
@@ -38,14 +36,7 @@ impl UdpSocketWrapper {
     let socket = socket_opt.expect("error starting really needed listener");
     // TODO MAY PANIC: this error should be non-fatal because some apps may use Inferno as an optional audio I/O
     let listen_port = socket.local_addr().unwrap().port();
-    UdpSocketWrapper {
-      listen_addr,
-      socket: Some(socket),
-      listen_port,
-      shutdown,
-      dowork: true,
-      recv_buff: [0; PACKET_BUFFER_SIZE],
-    }
+    UdpSocketWrapper { socket: Some(socket), listen_port, shutdown, dowork: true }
   }
 
   pub fn should_work(&self) -> bool {

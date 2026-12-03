@@ -1,4 +1,3 @@
-use log::trace;
 use rand::Rng;
 
 use super::{InBmca, MessageV1, Port, PortActionIterator, PortIdentity, Running};
@@ -15,7 +14,6 @@ use crate::{
         },
         datasets::{InternalCurrentDS, InternalDefaultDS, InternalParentDS, PathTraceDS},
         messages::Message,
-        MessageV,
     },
     filters::Filter,
     port::{

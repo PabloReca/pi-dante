@@ -2,7 +2,7 @@ use crate::mdns_client::{MdnsClient, PointerToMulticast};
 use crate::media_clock::{
   async_clock_receiver_to_realtime, make_shared_media_clock, start_clock_receiver, ClockReceiver,
 };
-use crate::ring_buffer::{self, OwnedBuffer, ProxyToBuffer, ProxyToSamplesBuffer, RBOutput};
+use crate::ring_buffer::{self, OwnedBuffer, ProxyToSamplesBuffer, RBOutput};
 use crate::state_storage::StateStorage;
 use atomic::Atomic;
 use flows_tx::FlowsTransmitter;
@@ -13,12 +13,11 @@ use tokio::task::JoinHandle;
 use tx_multicasts::TransmitMulticasts;
 
 use std::collections::BTreeMap;
-use std::io::Write;
 use std::pin::Pin;
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, RwLock};
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use tokio::sync::{broadcast as broadcast_queue, mpsc, watch, Mutex};
 
 use crate::common::*;
@@ -50,9 +49,6 @@ pub type AtomicSample = atomic::Atomic<Sample>;
 use channels_subscriber::{ChannelsBuffering, ChannelsSubscriber, ExternalBuffering, OwnedBuffering};
 use peaks::peaks_of_buffers;
 use samples_collector::{RealTimeSamplesReceiver, SamplesCallback, SamplesCollector};
-
-const PEAKS_BUFFER_LEN: usize = 24000;
-const PEAKS_ITER_SLEEP: Duration = Duration::from_millis(100);
 
 pub struct TransferNotifier {
   pub callback: Box<dyn Fn() + Send + Sync>,
@@ -299,7 +295,7 @@ impl DeviceServer {
     current_timestamp: Arc<AtomicUsize>,
     on_transfer: Option<TransferNotifier>,
   ) {
-    let clock_rx = self.clock_receiver.subscribe();
+    let _clock_rx = self.clock_receiver.subscribe();
 
     let (flows_tx_handle, flows_tx_thread) = flows_tx::FlowsTransmitter::start(
       self.self_info.clone(),

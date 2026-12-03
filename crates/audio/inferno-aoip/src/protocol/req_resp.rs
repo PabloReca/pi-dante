@@ -2,8 +2,8 @@ use crate::common::*;
 use binary_layout::prelude::*;
 use binary_serde::recursive_array::RecursiveArray as _;
 use binary_serde::BinarySerde;
+use std::borrow::BorrowMut;
 use std::net::SocketAddr;
-use std::{borrow::BorrowMut, io::Cursor};
 
 use crate::net_utils::{ReceiveBuffer, UdpSocketWrapper, MTU};
 

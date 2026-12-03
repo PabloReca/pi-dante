@@ -1,3 +1,4 @@
+use serde::{Deserialize, Serialize};
 use std::{fs::Permissions, os::unix::prelude::PermissionsExt, path::Path, time::Instant};
 
 use statime::{
@@ -8,10 +9,7 @@ use statime::{
 };
 use tokio::{io::AsyncWriteExt, net::UnixStream, task::JoinHandle};
 
-use crate::{
-    config::Config,
-    metrics::exporter::{ObservableState, ProgramData},
-};
+use crate::config::Config;
 
 /// Observable version of the InstanceState struct
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -33,6 +31,40 @@ pub struct ObservableInstanceState {
     pub path_trace_ds: PathTraceDS,
     /// Port datasets for all the ports.
     pub port_ds: Vec<PortDS>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ObservableState {
+    pub program: ProgramData,
+    pub instance: ObservableInstanceState,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ProgramData {
+    pub version: String,
+    pub build_commit: String,
+    pub build_commit_date: String,
+    pub uptime_seconds: f64,
+}
+
+impl ProgramData {
+    pub fn with_uptime(uptime_seconds: f64) -> ProgramData {
+        ProgramData {
+            uptime_seconds,
+            ..Default::default()
+        }
+    }
+}
+
+impl Default for ProgramData {
+    fn default() -> Self {
+        Self {
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            build_commit: env!("STATIME_GIT_REV").to_owned(),
+            build_commit_date: env!("STATIME_GIT_DATE").to_owned(),
+            uptime_seconds: 0.0,
+        }
+    }
 }
 
 pub async fn spawn(

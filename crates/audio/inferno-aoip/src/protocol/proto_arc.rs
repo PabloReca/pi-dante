@@ -220,14 +220,6 @@ pub mod create_multicast_tx_flow {
   pub struct FlowDescriptorFooter {
     pub mostly_zeros_offset: u16,
   }
-
-  #[derive(Debug, binary_serde::BinarySerde, Default)]
-  pub struct MostlyZeros {
-    pub unknown1_a00: u16,
-    pub unknown2_0: [u8; 14],
-    pub unknown3_1: u16,
-    pub unknown4_0: u16,
-  }
 }
 
 pub mod delete_multicast_tx_flow {
@@ -337,7 +329,7 @@ pub fn extract_start_index(request_payload: &[u8]) -> Option<usize> {
 }
 
 pub fn paginate_make_response<InItem, OutItem>(
-  connection: &mut Connection,
+  _connection: &mut Connection,
   request_payload: &[u8],
   space_items: u8,
   source: impl IntoIterator<Item = InItem>,

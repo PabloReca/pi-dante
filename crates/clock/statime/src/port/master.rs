@@ -15,7 +15,7 @@ use crate::{
 };
 
 impl<A, C, F: Filter, R, S: PtpInstanceStateMutex> Port<'_, Running, A, R, C, F, S> {
-    pub(super) fn send_sync(&mut self) -> PortActionIterator {
+    pub(super) fn send_sync(&mut self) -> PortActionIterator<'_> {
         if self.config.protocol_version == ProtocolVersion::PTPv1 {
             // TODO
             return actions![];
@@ -60,7 +60,11 @@ impl<A, C, F: Filter, R, S: PtpInstanceStateMutex> Port<'_, Running, A, R, C, F,
         }
     }
 
-    pub(super) fn handle_sync_timestamp(&mut self, id: u16, timestamp: Time) -> PortActionIterator {
+    pub(super) fn handle_sync_timestamp(
+        &mut self,
+        id: u16,
+        timestamp: Time,
+    ) -> PortActionIterator<'_> {
         if matches!(self.port_state, PortState::Master) {
             let packet_length = match self
                 .instance_state
@@ -97,7 +101,7 @@ impl<A, C, F: Filter, R, S: PtpInstanceStateMutex> Port<'_, Running, A, R, C, F,
     pub(super) fn send_announce(
         &mut self,
         tlv_provider: &mut impl ForwardedTLVProvider,
-    ) -> PortActionIterator {
+    ) -> PortActionIterator<'_> {
         if self.config.protocol_version == ProtocolVersion::PTPv1 {
             // TODO
             warn!("trying to act as master in PTPv1, not implemented yet");
@@ -203,7 +207,7 @@ impl<A, C, F: Filter, R, S: PtpInstanceStateMutex> Port<'_, Running, A, R, C, F,
         header: Header,
         message: DelayReqMessage,
         timestamp: Time,
-    ) -> PortActionIterator {
+    ) -> PortActionIterator<'_> {
         if matches!(self.port_state, PortState::Master) {
             log::debug!("Received DelayReq");
             let delay_resp_message = Message::delay_resp(
@@ -235,7 +239,7 @@ impl<A, C, F: Filter, R, S: PtpInstanceStateMutex> Port<'_, Running, A, R, C, F,
         &mut self,
         header: Header,
         timestamp: Time,
-    ) -> PortActionIterator {
+    ) -> PortActionIterator<'_> {
         log::debug!("Received PDelayReq");
         let pdelay_resp_message = self.instance_state.with_ref(|state| {
             Message::pdelay_resp(
@@ -272,7 +276,7 @@ impl<A, C, F: Filter, R, S: PtpInstanceStateMutex> Port<'_, Running, A, R, C, F,
         id: u16,
         requestor_identity: PortIdentity,
         timestamp: Time,
-    ) -> PortActionIterator {
+    ) -> PortActionIterator<'_> {
         let pdelay_resp_follow_up_messgae = self.instance_state.with_ref(|state| {
             Message::pdelay_resp_follow_up(
                 &state.default_ds,

@@ -11,9 +11,8 @@ use custom_error::custom_error;
 use nix::{
     fcntl::OFlag,
     libc,
-    libc::{O_RDONLY, S_IFCHR, S_IFMT},
+    libc::{S_IFCHR, S_IFMT},
     sys::stat::Mode,
-    time::ClockId,
 };
 use std::{
     os::unix::net::{SocketAddr, UnixDatagram},
@@ -108,18 +107,6 @@ pub const EMPTY_TIMEX: libc::timex = libc::timex {
     tai: 0,
     __padding: [0; 11],
 };
-
-fn errno() -> libc::c_int {
-    #[cfg(target_os = "linux")]
-    unsafe {
-        *libc::__errno_location()
-    }
-
-    #[cfg(not(target_os = "linux"))]
-    unsafe {
-        *libc::__error()
-    }
-}
 
 #[inline(always)]
 fn clock_now_ns(clock: nix::time::ClockId) -> i64 {

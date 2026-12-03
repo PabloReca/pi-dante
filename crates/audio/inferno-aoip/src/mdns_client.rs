@@ -65,16 +65,11 @@ pub fn self_origin_from_self_info(self_info: &DeviceInfo) -> Vec<u8> {
 pub struct MdnsClient {
   listen_ip: Ipv4Addr,
   self_origin: Vec<u8>,
-  self_info: Arc<DeviceInfo>,
 }
 
 impl MdnsClient {
   pub fn new(self_info: Arc<DeviceInfo>) -> Self {
-    Self {
-      listen_ip: self_info.ip_address,
-      self_origin: self_origin_from_self_info(&self_info),
-      self_info,
-    }
+    Self { listen_ip: self_info.ip_address, self_origin: self_origin_from_self_info(&self_info) }
   }
   async fn do_single_query(
     &self,

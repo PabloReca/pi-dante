@@ -1,4 +1,4 @@
-export type SourceState = 'searching' | 'connecting' | 'receiving' | 'failed'
+type SourceState = 'searching' | 'connecting' | 'receiving' | 'failed'
 
 export interface Source {
   channel: string
@@ -33,7 +33,7 @@ export interface Audio {
   usb: { capture: Stream; playback: Stream } | null
   devices: { name: string; channels: string[] }[]
 }
-export interface Usage {
+interface Usage {
   used: number
   total: number
 }

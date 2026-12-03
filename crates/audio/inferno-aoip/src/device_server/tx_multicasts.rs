@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize};
+use std::sync::atomic::{AtomicBool, AtomicU32};
 use std::sync::RwLock;
 use std::{net::Ipv4Addr, sync::Arc};
 
@@ -343,8 +343,5 @@ impl TransmitMulticasts {
         .collect_vec(),
     };
     self.state_storage.save("tx_multicasts", &to_save).log_and_forget();
-  }
-  pub fn get_multicast_by_channel(&self, channel_index: usize) -> Option<PointerToMulticast> {
-    self.multicasts_by_channel.read().unwrap().get(&channel_index).map(|p| p.clone())
   }
 }

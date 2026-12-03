@@ -32,7 +32,6 @@ struct Multicaster<'s> {
   pub server: UdpSocketWrapper,
   seqnum: u16,
   vendor: [u8; 8],
-  firmware_version_bytes: [u8; 4],
   product_version_bytes: [u8; 4],
   device_info_destination: SocketAddr,
   heartbeat_destination: SocketAddr,
@@ -49,14 +48,13 @@ impl<'s> Multicaster<'s> {
     server: UdpSocketWrapper,
     clock: Arc<RwLock<MediaClock>>,
     get_peaks: PeaksCallback,
-  ) -> Multicaster {
+  ) -> Multicaster<'s> {
     let patch_version = env!("CARGO_PKG_VERSION_PATCH").parse::<u16>().unwrap();
     let mut r = Multicaster {
       self_info,
       server,
       seqnum: 1,
       vendor: [32; 8],
-      firmware_version_bytes: [4, 1, 6, 2],
       product_version_bytes: [
         env!("CARGO_PKG_VERSION_MAJOR").parse::<u8>().unwrap(),
         env!("CARGO_PKG_VERSION_MINOR").parse::<u8>().unwrap(),

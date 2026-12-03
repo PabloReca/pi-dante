@@ -14,7 +14,7 @@ export function position(db: number | null): number {
 }
 
 /** Colour zones, as on console meters: signal, nominal, hot, clip. */
-export const ZONES = [
+const ZONES = [
   { from: FLOOR, color: '#2fbf5b' },
   { from: -18, color: '#e3c02b' },
   { from: -6, color: '#f08a24' },

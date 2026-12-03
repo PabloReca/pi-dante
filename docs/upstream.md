@@ -4,7 +4,7 @@ Imported on 2026-11-30 as plain source, with no submodules or subtrees. This pro
 
 | Path | Source | Commit |
 |---|---|---|
-| `crates/audio/{inferno-aoip,alsa-plugin,inferno2pipe}` | https://github.com/teodly/inferno | `9767558e0905c9e9c960f5a60e050fbdc38300b7` |
+| `crates/audio/inferno-aoip` | https://github.com/teodly/inferno | `9767558e0905c9e9c960f5a60e050fbdc38300b7` |
 | `crates/audio/alsa-sys-all` | https://gitlab.com/lumifaza/alsa-sys-all | `83324fc89b831f3da107e6d704bc7149f08b4e0f` |
 | `crates/audio/searchfire` | https://gitlab.com/lumifaza/searchfire | `ccb19023aaaae6e5cc7e812e32453e106814ea0c` |
 | `crates/clock/usrvclock` | https://gitlab.com/lumifaza/usrvclock-rs | `7d847750d5ddbe969d34dbc5875a03b95c2ce16e` |
@@ -21,4 +21,4 @@ Imported on 2026-11-30 as plain source, with no submodules or subtrees. This pro
 - `usrvclock`: the async client reconnects when the server is restarted.
 - `statime-linux`: `main.rs` split into `daemon.rs`, so the daemon can run inside `pi-dante`.
 - `inferno-aoip`: `DeviceServer::subscription` added, to read the state of a receive channel.
-- No other changes to upstream Rust sources.
+- Removed what pi-dante does not build or ship: Inferno's `alsa-plugin` and `inferno2pipe`, the `statime` and `statime-metrics-exporter` programs (and the metrics formatting), examples, unused dependencies, and unused imports and dead code reported by the compiler.

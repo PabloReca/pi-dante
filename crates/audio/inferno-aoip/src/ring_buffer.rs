@@ -147,11 +147,6 @@ impl<T, P: ProxyToBuffer<Atomic<T>>> RingBufferShared<T, P> {
     })
   }
   #[inline(always)]
-  fn item_to_buffer_index(&self, i: usize) -> usize {
-    // a % b == a & (b-1) if b is power of 2
-    (i & (self.items_size - 1)) * self.stride
-  }
-  #[inline(always)]
   fn commit_readable_pos(&self) {
     if let Some(dest) = &self.readable_pos_dest {
       dest.tab[dest.offset].store(self.readable_pos.load(Ordering::Relaxed), Ordering::Release);
@@ -473,33 +468,6 @@ pub fn new_owned<T: Default>(
   )
 }
 
-pub struct ExternalRBInput<T> {
-  rb: Arc<RingBufferShared<T, ExternalBuffer<Atomic<T>>>>,
-  margin: usize,
-}
-
-impl<T> ExternalRBInput<T> {
-  fn advance(&self, new_position: usize) {
-    self.rb.writing_pos.store(new_position, Ordering::Release);
-    self.rb.readable_pos.store(new_position.wrapping_sub(self.margin), Ordering::Release);
-    self.rb.commit_readable_pos();
-  }
-  fn position(&self, clock: usize) -> usize {
-    clock
-  }
-}
-
-pub struct ExternalRBOutput<T> {
-  rb: Arc<RingBufferShared<T, ExternalBuffer<Atomic<T>>>>,
-}
-
-impl<T> ExternalRBOutput<T> {
-  fn position(&self, _clock: usize) -> usize {
-    self.rb.readable_pos.load(Ordering::Acquire)
-    // TODO when no data is received and so readable_pos can't be advanced by normal means, fill with silence
-  }
-}
-
 //#[derive(Clone)]
 pub struct ExternalBufferParameters<T> {
   ptr: *const Atomic<T>,
@@ -541,6 +509,7 @@ pub fn wrap_external_source<T: Default>(
   RBOutput { rb: shared_from_external(par, start_time) }
 }
 
+#[cfg(test)]
 pub fn wrap_external_sink<T: Default>(
   par: &ExternalBufferParameters<T>,
   start_time: usize,

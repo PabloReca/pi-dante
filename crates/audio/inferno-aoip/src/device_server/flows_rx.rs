@@ -28,9 +28,6 @@ pub const KEEPALIVE_INTERVAL: Duration = Duration::from_millis(250);
 pub const CLOSING_SAMPLES_INTERVAL: Duration = Duration::from_millis(1);
 const KEEPALIVE_CONTENT: [u8; 2] = [0x13, 0x37];
 
-const SILENCE_BURST_LEN: usize = 64;
-const SILENCE_SAMPLES: [Sample; SILENCE_BURST_LEN] = [0; SILENCE_BURST_LEN];
-
 //pub type PacketCallback = Box<dyn FnMut(SocketAddr, &[u8]) + Send + 'static>;
 
 struct Channel<P: ProxyToSamplesBuffer> {
@@ -169,9 +166,6 @@ impl<P: ProxyToSamplesBuffer> FlowsReceiverInternal<P> {
       }
     }
     return Command::NoOp;
-  }
-  async fn take_command(receiver: &mut mpsc::Receiver<Command<P>>) -> Command<P> {
-    receiver.recv().await.unwrap_or(Command::Shutdown)
   }
   fn run(&mut self, mut start_time_rx: Option<tokio::sync::oneshot::Receiver<Clock>>) {
     let keepalive_interval_between_flows = KEEPALIVE_INTERVAL / self.sockets.len().try_into().unwrap();

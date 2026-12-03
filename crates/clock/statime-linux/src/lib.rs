@@ -3,7 +3,6 @@ extern crate core;
 pub mod clock;
 pub mod config;
 pub mod daemon;
-pub mod metrics;
 pub mod observer;
 pub mod socket;
 pub mod tlvforwarder;
@@ -12,7 +11,6 @@ pub mod tracing;
 use std::path::Path;
 
 use config::Config;
-pub use metrics::exporter::main as metrics_exporter_main;
 use tracing::LogLevel;
 use tracing_log::LogTracer;
 use tracing_subscriber::util::SubscriberInitExt;

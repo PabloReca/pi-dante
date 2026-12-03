@@ -420,7 +420,7 @@ impl<'a, A: AcceptableMasterList, C: Clock, F: Filter, R: Rng, S: PtpInstanceSta
     }
 
     /// Handle the filter update timer going off
-    pub fn handle_filter_update_timer(&mut self) -> PortActionIterator {
+    pub fn handle_filter_update_timer(&mut self) -> PortActionIterator<'_> {
         let update = self.filter.update(&mut self.clock);
         if update.mean_delay.is_some() {
             self.mean_delay = update.mean_delay;

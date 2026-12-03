@@ -285,7 +285,7 @@ async fn intermediate_clock_task(source: LinuxClock, mut destination: SharedOver
     measurement_timer.as_mut().reset(std::time::Duration::ZERO);
 
     let mut filter = KalmanFilter::new(KalmanConfiguration::default());
-    let mut allow_jump_after = source.now();
+    let _allow_jump_after = source.now();
 
     loop {
         tokio::select! {

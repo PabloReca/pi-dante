@@ -1,6 +1,5 @@
 [package]
 name = "statime"
-readme = "README.md"
 description = "Precision Time Protocol implementation library for embedded and desktops"
 authors = [
     "David Venhoek <david@tweedegolf.com>",

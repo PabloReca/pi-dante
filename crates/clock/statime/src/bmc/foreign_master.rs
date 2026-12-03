@@ -243,7 +243,7 @@ impl ForeignMasterList {
 
     pub(crate) fn register_sync_v1_message(
         &mut self,
-        header: &messages_v1::Header,
+        _header: &messages_v1::Header,
         announce_message: &messages_v1::SyncMessage,
         age: Duration,
     ) {
