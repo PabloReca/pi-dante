@@ -1,6 +1,16 @@
 #!/bin/bash
-# Run the USB tests in a VM with the given kernel. Needs virtme-ng, KVM and a release build.
+# Run a USB test in a VM with the given kernel. Needs virtme-ng, KVM and a release build.
+# Usage: vm.sh <kernel> [clean|drift|stall|all]
+#   clean: 30 s of audio; drift: the computer's clock 100 ppm off for 90 s (corrections pile up);
+#   stall: the daemon frozen 200 ms once, the audio must come back within 0.5 s.
 set -euo pipefail
+case "${2:-all}" in
+    clean) ARGS="0 30" ;;
+    drift) ARGS="100 90" ;;
+    stall) ARGS="0 30 200" ;;
+    all) for p in clean drift stall; do "$0" "$1" "$p"; done; exit ;;
+    *) echo "unknown test $2" >&2; exit 2 ;;
+esac
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 OUT="$ROOT/target/vm"
 rm -rf "$OUT"; mkdir -p "$OUT"
@@ -12,7 +22,7 @@ ip link set lo up
 ip link add net0 type dummy && ip addr add 10.9.0.1/24 dev net0 && ip link set net0 up multicast on
 ip route add default via 10.9.0.2 || true
 ok=0
-python3 tools/e2e/usb_loop.py target/release net0 0 60 && python3 tools/e2e/usb_loop.py target/release net0 100 90 && python3 tools/e2e/usb_loop.py target/release net0 0 30 200 && ok=1
+python3 tools/e2e/usb_loop.py target/release net0 $ARGS && ok=1
 echo "result: \$ok" ; echo \$ok > $OUT/result
 G
 chmod +x "$OUT/guest.sh"

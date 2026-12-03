@@ -11,12 +11,12 @@ permissions:
 
 jobs:
   ui:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     defaults:
       run:
         working-directory: crates/web/ui
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
         with:
           package_json_file: crates/web/ui/package.json
@@ -30,31 +30,56 @@ jobs:
       - run: pnpm build
       - run: pnpm exec playwright install --with-deps chromium-headless-shell
       - run: pnpm e2e
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ui
           path: crates/web/ui/dist
 
   test:
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev
-      - run: rustup component add rustfmt clippy
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: rui314/setup-mold@v1
+      - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       # Our crates; the vendored ones (Inferno, Statime, ...) keep their upstream warnings.
       - run: cargo clippy --locked --all-targets --no-deps -p pi-dante -p pi-dante-engine -p pi-dante-leader -p pi-dante-control -p pi-dante-web -- -D warnings
-      - run: cargo build --workspace --locked
       # Unit, integration and doc tests, including Inferno's loopback and Dante Controller answers.
       - run: cargo test --workspace --locked
       - run: bash -n tools/e2e/*.sh
 
-  network-loop:
-    runs-on: ubuntu-24.04-arm
+  # The release binary, built once per architecture for the end-to-end tests below.
+  build:
+    strategy:
+      matrix:
+        runner: [ubuntu-26.04-arm, ubuntu-26.04]
+    runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: rui314/setup-mold@v1
+      - uses: Swatinem/rust-cache@v2
       - run: cargo build --release --locked -p pi-dante --bins
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bin-${{ matrix.runner }}
+          path: target/release/pi-dante
+
+  network-loop:
+    needs: build
+    runs-on: ubuntu-26.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: bin-ubuntu-26.04-arm
+          path: target/release
+      - run: chmod +x target/release/pi-dante
       - name: Two devices over the network
         run: |
           IF=$(ip -o -4 route show default | awk '{print $5; exit}')
@@ -64,51 +89,69 @@ jobs:
         run: sudo python3 tools/e2e/api_loop.py target/release $(ip -o -4 route show default | awk '{print $5; exit}')
 
   ptp:
-    runs-on: ubuntu-24.04-arm
+    needs: build
+    runs-on: ubuntu-26.04-arm
     steps:
-      - uses: actions/checkout@v5
-      - run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev
-      - run: cargo build --release --locked -p pi-dante --bins
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: bin-ubuntu-26.04-arm
+          path: target/release
+      - run: chmod +x target/release/pi-dante
       - name: Leader, follower and audio between two machines
         run: sudo python3 tools/e2e/ptp.py target/release
 
   usb-loop:
     # The runner kernels have no snd-aloop, so this boots a regular Ubuntu kernel in a VM.
-    runs-on: ubuntu-24.04
+    # The three tests run side by side; each is real-time audio and cannot go faster.
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [clean, drift, stall]
+    runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v5
-      - run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev alsa-utils virtme-ng qemu-system-x86 linux-image-generic
-      - run: cargo build --release --locked -p pi-dante --bins
-      - name: USB audio in a VM
-        timeout-minutes: 15
-        run: sudo tools/e2e/vm.sh "$(ls /boot/vmlinuz-*-generic | sort -V | tail -1)"
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y alsa-utils virtme-ng qemu-system-x86 linux-image-generic
+      - uses: actions/download-artifact@v8
+        with:
+          name: bin-ubuntu-26.04
+          path: target/release
+      - run: chmod +x target/release/pi-dante
+      - name: USB audio in a VM (${{ matrix.test }})
+        timeout-minutes: 10
+        run: sudo tools/e2e/vm.sh "$(ls /boot/vmlinuz-*-generic | sort -V | tail -1)" ${{ matrix.test }}
 
   package:
     needs: ui
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
+    # The Pi runs Raspberry Pi OS, based on Debian 13: build against the same libraries.
     container: debian:trixie
     steps:
       - run: apt-get update && apt-get install -y build-essential pkg-config libasound2-dev curl ca-certificates git dpkg-dev
-      - run: curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal && echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deb
+      - uses: actions/download-artifact@v8
         with:
           name: ui
           path: crates/web/ui/dist
-      - run: cargo install cargo-deb --locked
       - run: cargo deb --locked -p pi-dante -o pi-dante_arm64.deb
       - run: sha256sum pi-dante_arm64.deb > pi-dante_arm64.deb.sha256
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: deb
           path: pi-dante_arm64.deb*
 
   install:
     needs: package
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: deb
       - run: sha256sum -c pi-dante_arm64.deb.sha256
