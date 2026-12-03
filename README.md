@@ -11,7 +11,7 @@ Turn a Raspberry Pi 5 into a USB audio interface for audio-over-IP networks, com
 | Network audio, 2x2 at 48 kHz | Tested between two instances with a simulated clock |
 | USB audio, following the computer's clock | Tested with a virtual sound card, also 100 ppm off |
 | PTPv1 clock: leads while no other device does | Leads on a network without a leader and Dante Virtual Soundcard follows it; handing over to a real leader not tested yet |
-| Web UI and API: oscillator on any outputs, meters, monitoring charts and logs (last hour) | Tested in a browser and end to end |
+| Web UI and API: oscillator on all outputs or one, meters, monitoring charts and logs (last hour) | Tested in a browser and end to end |
 | Channels: 0 to 64 each way over the network, up to 27 over USB | Unit tests; network counts not tested with real Dante hardware yet |
 | PTPv1 clock (follower) | Starts and waits for a leader; not tested with one yet in this version |
 | USB-C to a Mac, Pi on PoE | Shows up as one sound card at 480 Mbit/s; audio not tested yet |

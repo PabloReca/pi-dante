@@ -25,8 +25,8 @@ def start(name, *args):
     return p
 
 
-def check(x, name):
-    """The tone must be there, at its level, without jumps."""
+def check(x, name, level):
+    """The tone must be there, at its level (1 is full scale), without jumps."""
     first = next((i for i, v in enumerate(x) if abs(v) > 1e6), None)
     assert first is not None, f"{name}: no tone, peak {max(map(abs, x), default=0)}"
     # Skip the acquisition of the clock difference.
@@ -39,8 +39,8 @@ def check(x, name):
     if STALL:
         gap = (bad[-1] - bad[0]) / RATE if bad else 0
         print(f"{name}: disturbed for {gap:.3f} s", flush=True)
-        return bool(bad) and gap < MAX_GAP and abs(peak / 2**31 - 0.1) < 0.05
-    return not bad and abs(peak / 2**31 - 0.1) < 0.002
+        return bool(bad) and gap < MAX_GAP and abs(peak / 2**31 - level) < 0.05
+    return not bad and abs(peak / 2**31 - level) < 0.002
 
 
 def main():
@@ -87,8 +87,9 @@ def main():
     # B's recording is read while the computer still plays, so it has no silence at the end.
     to_net, to_computer = frames(D / "b.raw"), frames(D / "out.raw")
     ok = True
-    for name, x in (("computer to network", to_net), ("network to computer", to_computer)):
-        ok &= check(x[0::2], f"{name}, left") & check(x[1::2], f"{name}, right")
+    # The computer plays at -20 dBFS; the oscillator of B is at its default, -9 dBFS.
+    for name, x, level in (("computer to network", to_net, 0.1), ("network to computer", to_computer, 10 ** (-9 / 20))):
+        ok &= check(x[0::2], f"{name}, left", level) & check(x[1::2], f"{name}, right", level)
     log = (D / "a.log").read_text()
     print("\n".join(l for l in log.splitlines() if "capture" in l or "playback" in l)[-2500:])
     assert ok

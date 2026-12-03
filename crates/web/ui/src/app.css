@@ -34,6 +34,8 @@
 @layer base {
   body { @apply bg-bg text-ink text-[15px] leading-snug; }
   :focus-visible { @apply outline-2 outline-offset-2 outline-accent; }
+  /* Boxes to type in: the caret is enough. */
+  input:focus-visible { outline: none; }
   dialog { @apply m-auto w-[min(22rem,90vw)] rounded-xl border border-line bg-panel p-5 text-ink; }
   dialog::backdrop { background: rgb(0 0 0 / 0.55); }
 }

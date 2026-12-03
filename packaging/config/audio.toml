@@ -7,7 +7,7 @@ interface = "eth0"
 device = "hw:UAC2Gadget"
 # Oscillator: switched from the web; these set its frequency and level.
 tone_hz = 1000.0
-tone_dbfs = -20.0
+tone_dbfs = -9.0
 
 channels = 2
 latency_ms = 10.0

@@ -9,7 +9,7 @@ const base = () => ({
     network: [{ name: 'eth0', up: true, mbps: 1000, address: '10.0.0.5', rx_bps: 2.5e6, tx_bps: 2500, errors: 0 }],
   },
   audio: {
-    name: 'pi-dante', max_channels: 64, max_usb_channels: 27, version: '0.2.0', tone: { on: false, hz: 1000, dbfs: -20, channels: [1, 2] }, sample_rate: 48000, latency_ms: 10, clock_ready: true, uptime_s: 3700,
+    name: 'pi-dante', max_channels: 64, max_usb_channels: 27, version: '0.2.0', tone: { on: false, hz: 1000, dbfs: -9, channels: [1, 2] }, sample_rate: 48000, latency_ms: 10, clock_ready: true, uptime_s: 3700,
     rx: [
       { name: 'RX 1', peak_db: -12.3, source: { channel: '01', device: 'mixer', state: 'receiving' } },
       { name: 'RX 2', peak_db: null },
@@ -51,7 +51,7 @@ async function open(page: Page, change: (s: ReturnType<typeof base>) => void = (
     sent.push(body)
     if (body.cmd === 'subscribe') state.audio.rx[body.rx - 1].source = { channel: body.channel, device: body.device, state: 'searching' }
     if (body.cmd === 'unsubscribe') delete state.audio.rx[body.rx - 1].source
-    if (body.cmd === 'set_tone') Object.assign(state.audio.tone, { on: body.on }, body.channels && { channels: body.channels })
+    if (body.cmd === 'set_tone') Object.assign(state.audio.tone, { on: body.on }, body.channels && { channels: body.channels }, body.dbfs !== undefined && { dbfs: body.dbfs })
     return r.fulfill({ json: {} })
   })
   await page.route('**/api/login', (r) => {
@@ -77,9 +77,9 @@ async function open(page: Page, change: (s: ReturnType<typeof base>) => void = (
 test('shows the audio status', async ({ page }) => {
   await open(page)
   await expect(page.getByText('Locked')).toBeVisible()
-  await expect(page.getByText('2 channels, 01 to TX 2.')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Outputs' })).toHaveCount(0)
   // The inputs and their levels live on the Meters tab, not here.
-  await expect(page.getByRole('heading', { name: 'Inputs from the network' })).toBeHidden()
+  await expect(page.getByRole('heading', { name: 'Inputs' })).toBeHidden()
   await expect(page.getByRole('meter')).toHaveCount(0)
 })
 
@@ -90,8 +90,8 @@ test('meters are all in one row', async ({ page }) => {
   }, '#meters')
   await expect(page.getByRole('meter', { name: 'Input 01 level' })).toHaveAttribute('aria-valuenow', '-12.3')
   await expect(page.getByRole('meter')).toHaveCount(20)
-  await expect(page.getByRole('group', { name: /Inputs from the network/ })).toHaveCount(1)
-  await expect(page.getByRole('group', { name: 'Inputs from the network 1–20' }).getByRole('meter')).toHaveCount(20)
+  await expect(page.getByRole('group', { name: /Inputs/ })).toHaveCount(1)
+  await expect(page.getByRole('group', { name: 'Inputs 1–20' }).getByRole('meter')).toHaveCount(20)
   await expect(page.getByText('No channels.').filter({ visible: true })).toBeVisible()
 })
 
@@ -99,7 +99,7 @@ test('meters show the peak and a clip light', async ({ page }) => {
   await open(page, (s) => {
     s.audio.rx = [{ name: '01', peak_db: -0.2 }, { name: '02', peak_db: -23.4 }]
   }, '#meters')
-  const bank = page.getByRole('group', { name: 'Inputs from the network 1–2' })
+  const bank = page.getByRole('group', { name: 'Inputs 1–2' })
   await expect(bank.getByText('−0.2')).toBeVisible()
   await expect(bank.getByText('−23')).toBeVisible()
   await expect(bank.getByTitle('clip')).toHaveCount(2)
@@ -234,7 +234,7 @@ test('log in and log out', async ({ page }) => {
 
 test('an open field is not disturbed by updates', async ({ page }) => {
   await open(page, (s) => (s.auth.logged_in = true))
-  const field = page.getByLabel('From the network', { exact: true })
+  const field = page.getByLabel('Inputs', { exact: true })
   const handle = await field.elementHandle()
   await field.focus()
   await page.waitForTimeout(1500)
@@ -245,7 +245,7 @@ test('the oscillator switches at once, without asking or restarting', async ({ p
   const { sent } = await open(page, (s) => (s.auth.logged_in = true))
   const tone = page.getByRole('switch', { name: 'Oscillator' })
   await expect(tone).toHaveAttribute('aria-checked', 'false')
-  await expect(page.getByText('1,000 Hz at -20 dBFS on the outputs in red')).toBeVisible()
+  await expect(page.getByText('1,000 Hz on the outputs in red')).toBeVisible()
   await tone.click()
   // Before any answer from the device.
   await expect(tone).toHaveAttribute('aria-checked', 'true', { timeout: 100 })
@@ -254,8 +254,8 @@ test('the oscillator switches at once, without asking or restarting', async ({ p
   await tone.click()
   await expect(tone).toHaveAttribute('aria-checked', 'false', { timeout: 100 })
   await expect.poll(() => sent).toEqual([
-    { cmd: 'set_tone', on: true, channels: [1, 2] },
-    { cmd: 'set_tone', on: false, channels: [1, 2] },
+    { cmd: 'set_tone', on: true, channels: [1, 2], dbfs: -9 },
+    { cmd: 'set_tone', on: false, channels: [1, 2], dbfs: -9 },
   ])
   // Still off after the next updates.
   await page.waitForTimeout(800)
@@ -271,7 +271,7 @@ test('a refused oscillator goes back and says why', async ({ page }) => {
   await expect(tone).toHaveAttribute('aria-checked', 'false')
 })
 
-test('the oscillator goes to all outputs or the chosen ones', async ({ page }) => {
+test('the oscillator goes to all outputs or just one', async ({ page }) => {
   const { sent } = await open(page, (s) => (s.auth.logged_in = true))
   const all = page.getByRole('button', { name: 'All', exact: true })
   const out1 = page.getByRole('button', { name: 'Output TX 1' })
@@ -285,16 +285,67 @@ test('the oscillator goes to all outputs or the chosen ones', async ({ page }) =
   await expect(out1).toHaveAttribute('aria-pressed', 'false')
   await expect(all).toHaveAttribute('aria-pressed', 'false')
   await expect(page.getByText('Tone on: TX 2')).toBeVisible()
-  // The last output cannot be taken away; others are added.
+  // Clicking it again keeps it; another one takes its place.
   await out2.click()
   await expect(out2).toHaveAttribute('aria-pressed', 'true')
   await out1.click()
+  await expect(out1).toHaveAttribute('aria-pressed', 'true', { timeout: 100 })
+  await expect(out2).toHaveAttribute('aria-pressed', 'false')
+  await expect(all).toHaveAttribute('aria-pressed', 'false')
+  await all.click()
   await expect(all).toHaveAttribute('aria-pressed', 'true', { timeout: 100 })
   await expect.poll(() => sent).toEqual([
-    { cmd: 'set_tone', on: true, channels: [1, 2] },
-    { cmd: 'set_tone', on: true, channels: [2] },
-    { cmd: 'set_tone', on: true, channels: [1, 2] },
+    { cmd: 'set_tone', on: true, channels: [1, 2], dbfs: -9 },
+    { cmd: 'set_tone', on: true, channels: [2], dbfs: -9 },
+    { cmd: 'set_tone', on: true, channels: [2], dbfs: -9 },
+    { cmd: 'set_tone', on: true, channels: [1], dbfs: -9 },
+    { cmd: 'set_tone', on: true, channels: [1, 2], dbfs: -9 },
   ])
+})
+
+test('with All, the outputs are shown softly; one chosen alone is solid', async ({ page }) => {
+  await open(page, (s) => (s.auth.logged_in = true))
+  const all = page.getByRole('button', { name: 'All', exact: true })
+  const out2 = page.getByRole('button', { name: 'Output TX 2' })
+  const fill = (b: typeof all) => b.evaluate((e) => getComputedStyle(e).backgroundColor)
+  await expect(out2).toHaveAttribute('aria-pressed', 'true')
+  const solid = await fill(all)
+  expect(await fill(out2)).not.toBe(solid)
+  await out2.click()
+  await page.mouse.move(0, 0)
+  await expect.poll(() => fill(out2)).toBe(solid)
+})
+
+test('the oscillator level is typed, between -60 and 0 dBFS', async ({ page }) => {
+  const { sent } = await open(page, (s) => (s.auth.logged_in = true))
+  const level = page.getByRole('spinbutton', { name: 'Oscillator level' })
+  await expect(level).toHaveValue('-9')
+  await level.fill('-6')
+  await level.press('Enter')
+  await expect.poll(() => sent.map((s) => s.dbfs)).toEqual([-6])
+  // Outside the range it is brought back; empty keeps the level.
+  await level.fill('12')
+  await level.press('Enter')
+  await expect(level).toHaveValue('0')
+  await level.fill('-200')
+  await level.press('Enter')
+  await expect(level).toHaveValue('-60')
+  await level.fill('')
+  await level.blur()
+  await expect(level).toHaveValue('-60')
+  await expect.poll(() => sent.map((s) => s.dbfs)).toEqual([-6, 0, -60])
+})
+
+test('typing boxes have no focus outline; buttons keep it', async ({ page }) => {
+  await open(page, (s) => (s.auth.logged_in = true))
+  const outline = () => page.evaluate(() => getComputedStyle(document.activeElement!).outlineStyle)
+  for (const name of ['Oscillator level', 'Inputs']) {
+    await page.getByRole('spinbutton', { name, exact: true }).focus()
+    expect(await outline()).toBe('none')
+  }
+  await page.keyboard.press('Shift+Tab')
+  await page.getByRole('switch', { name: 'Oscillator' }).focus()
+  expect(await outline()).toBe('solid')
 })
 
 test('in charts with several lines, each value is under its label', async ({ page }) => {
@@ -357,7 +408,7 @@ test('logs say why they are missing', async ({ page }) => {
 
 test('switching to Monitoring moves nothing', async ({ page }) => {
   await open(page)
-  await page.getByRole('heading', { name: 'Outputs to the network' }).waitFor()
+  await page.getByRole('heading', { name: 'Oscillator' }).waitFor()
   // Click and then watch every frame: where the charts end and how tall the first one is.
   const watch = () =>
     page.evaluate(async () => {
@@ -390,8 +441,8 @@ test('restarting asks first', async ({ page }) => {
 
 test('changes the number of channels', async ({ page }) => {
   const { sent } = await open(page, (s) => (s.auth.logged_in = true))
-  const rx = page.getByLabel('From the network', { exact: true })
-  const tx = page.getByLabel('To the network', { exact: true })
+  const rx = page.getByLabel('Inputs', { exact: true })
+  const tx = page.getByLabel('Outputs', { exact: true })
   const apply = page.getByRole('button', { name: 'Apply' })
   await expect(rx).toHaveValue('2')
   await expect(apply).toBeDisabled()
@@ -406,7 +457,7 @@ test('changes the number of channels', async ({ page }) => {
 
 test('channel counts can be typed and erased with the keyboard', async ({ page }) => {
   await open(page, (s) => (s.auth.logged_in = true))
-  const rx = page.getByLabel('From the network', { exact: true })
+  const rx = page.getByLabel('Inputs', { exact: true })
   await rx.click()
   await rx.press('End')
   await rx.press('Backspace')
@@ -425,7 +476,7 @@ test('the USB sound card caps the channels', async ({ page }) => {
     s.auth.logged_in = true
     s.audio.usb = { capture: { open: true, active: true, drift_ppm: 0, resyncs: 0, xruns: 0 }, playback: { open: true, active: true, drift_ppm: 0, resyncs: 0, xruns: 0 } }
   })
-  await page.getByLabel('From the network', { exact: true }).fill('28')
+  await page.getByLabel('Inputs', { exact: true }).fill('28')
   await expect(page.getByRole('button', { name: 'Apply' })).toBeDisabled()
 })
 
@@ -482,7 +533,7 @@ test.describe('Spanish', () => {
   test.use({ locale: 'es-ES' })
   test('follows the browser language', async ({ page }) => {
     await open(page)
-    await expect(page.getByRole('heading', { name: 'Salidas hacia la red' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Oscilador' })).toBeVisible()
     await page.getByRole('tab', { name: 'Monitorización' }).click()
     await expect(page.getByText('39,5 °C')).toBeVisible()
   })

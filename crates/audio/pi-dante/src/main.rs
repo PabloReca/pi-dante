@@ -24,7 +24,7 @@ use std::{
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex, OnceLock, RwLock,
     },
     thread,
@@ -410,6 +410,8 @@ struct Daemon {
     tx: Arc<MediaRing>,
     /// Channels chosen for the oscillator, kept while it is off (bit 0 is channel 1).
     tone_choice: Mutex<u64>,
+    /// Oscillator level in dBFS, as `f64` bits; read by the tone thread.
+    tone_dbfs: Arc<AtomicU64>,
     table: Arc<Mutex<discovery::Table>>,
     began: Instant,
 }
@@ -450,7 +452,7 @@ impl Daemon {
                 Tone {
                     on: reserved != 0,
                     hz: self.config.tone_hz,
-                    dbfs: self.config.tone_dbfs,
+                    dbfs: f64::from_bits(self.tone_dbfs.load(Ordering::Relaxed)),
                     channels: (0..self.config.tx_channels).filter(|c| shown >> c & 1 == 1).map(|c| c + 1).collect(),
                 }
             },
@@ -512,8 +514,11 @@ impl Daemon {
                 }
                 Err(e) => fail(e),
             },
-            Request::SetTone { on, channels } => {
+            Request::SetTone { on, channels, dbfs } => {
                 let n = self.config.tx_channels;
+                if dbfs.is_some_and(|d| !(-60.0..=0.0).contains(&d)) {
+                    return fail("the level must be between -60 and 0 dBFS".into());
+                }
                 let mut choice = lock(&self.tone_choice);
                 if let Some(list) = channels {
                     match list.iter().find(|&&c| c == 0 || c > n) {
@@ -521,6 +526,9 @@ impl Daemon {
                         None if list.is_empty() => return fail("choose at least one channel".into()),
                         None => *choice = list.iter().fold(0, |m, c| m | 1 << (c - 1)),
                     }
+                }
+                if let Some(d) = dbfs {
+                    self.tone_dbfs.store(d.to_bits(), Ordering::Relaxed);
                 }
                 let mask = if on { *choice } else { 0 };
                 if self.tx.reserved() != mask {
@@ -583,6 +591,7 @@ async fn run(config: Config, record: Option<PathBuf>) {
         playback: playback.clone(),
         tx: tx.clone(),
         tone_choice: Mutex::new(all),
+        tone_dbfs: Arc::new(AtomicU64::new(config.tone_dbfs.to_bits())),
         table,
         began: Instant::now(),
         config: config.clone(),
@@ -620,7 +629,18 @@ async fn run(config: Config, record: Option<PathBuf>) {
             let _ = rx_start.send(now);
             let _ = tx_start.send(now);
             info!("network clock ready");
-            start_audio(&daemon.server, &config, rx, tx, &start, &levels, &capture, &playback, record.clone());
+            start_audio(
+                &daemon.server,
+                &config,
+                rx,
+                tx,
+                &start,
+                &levels,
+                &capture,
+                &playback,
+                daemon.tone_dbfs.clone(),
+                record.clone(),
+            );
         }
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_millis(100)), if pending.is_some() => {}
@@ -660,6 +680,7 @@ fn start_audio(
     levels: &Arc<Mutex<Levels>>,
     capture: &Arc<Mutex<Stream>>,
     playback: &Arc<Mutex<Stream>>,
+    tone_dbfs: Arc<AtomicU64>,
     record: Option<PathBuf>,
 ) {
     for ring in [rx, tx] {
@@ -690,17 +711,21 @@ fn start_audio(
     // the USB capture writes the others.
     if tx.channels() > 0 {
         let (ring, clock, ch) = (tx.clone(), Clock::new(server, start.clone()), config.tx_channels);
-        let (w, gain) = (
-            2.0 * std::f64::consts::PI * config.tone_hz / SAMPLE_RATE as f64,
-            10f64.powf(config.tone_dbfs / 20.0),
-        );
+        let w = 2.0 * std::f64::consts::PI * config.tone_hz / SAMPLE_RATE as f64;
+        let level = tone_dbfs.clone();
+        let amplitude = move || 10f64.powf(f64::from_bits(level.load(Ordering::Relaxed)) / 20.0);
+        let mut gain = amplitude();
         spawn("tone", true, move || {
             follow(clock, TX_LEAD.wrapping_neg(), RING_FRAMES / 2, |from, to| {
                 if ring.reserved() == 0 {
                     return;
                 }
-                let block: Vec<i32> = (0..to.wrapping_sub(from))
+                // A new level is reached across one block, without a click.
+                let (frames, old) = (to.wrapping_sub(from), gain);
+                gain = amplitude();
+                let block: Vec<i32> = (0..frames)
                     .flat_map(|i| {
+                        let gain = old + (gain - old) * (i + 1) as f64 / frames as f64;
                         let s = ((w * from.wrapping_add(i) as f64).sin() * gain * i32::MAX as f64) as i32;
                         std::iter::repeat_n(s, ch)
                     })

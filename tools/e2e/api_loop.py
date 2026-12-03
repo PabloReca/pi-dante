@@ -95,8 +95,8 @@ def main():
     receiving = lambda n: all(c["source"]["state"] == "receiving" for c in api[n].audio()["rx"])
     until("both receive", lambda: receiving("a") and receiving("b"))
     peaks = lambda n: [c["peak_db"] for c in api[n].audio()["rx"]]
-    until("b hears a's oscillator", lambda: all(abs(p + 20) < 0.5 for p in peaks("b")))
-    assert api["b"].audio()["tone"] == {"on": False, "hz": 997.0, "dbfs": -20.0, "channels": [1, 2]}
+    until("b hears a's oscillator", lambda: all(abs(p + 9) < 0.5 for p in peaks("b")))
+    assert api["b"].audio()["tone"] == {"on": False, "hz": 997.0, "dbfs": -9.0, "channels": [1, 2]}
     # Silence over the network is the 24-bit dither, far below any signal.
     silent = lambda n: all(p is None or p < -100 for p in peaks(n))
     until("a hears silence from b", lambda: silent("a"))
@@ -104,16 +104,21 @@ def main():
     # The oscillator switches at once, without a restart.
     api["b"].ok({"cmd": "set_tone", "on": True})
     assert api["b"].audio()["tone"]["on"] is True
-    until("a hears b's oscillator", lambda: all(abs(p + 20) < 0.5 for p in peaks("a")), seconds=3)
+    until("a hears b's oscillator", lambda: all(abs(p + 9) < 0.5 for p in peaks("a")), seconds=3)
     time.sleep(8)
     api["b"].ok({"cmd": "set_tone", "on": False})
-    until("and silence again", lambda: silent("a"), seconds=5)
+    until("and silence again", lambda: silent("a"), seconds=10)
     # Only on output 2: input 2 of a gets the tone, input 1 stays silent. The choice is kept.
-    api["b"].ok({"cmd": "set_tone", "on": True, "channels": [2]})
-    until("only channel 2 has the tone", lambda: (lambda p: (p[0] is None or p[0] < -100) and abs(p[1] + 20) < 0.5)(peaks("a")), seconds=3)
+    api["b"].ok({"cmd": "set_tone", "on": True, "channels": [2], "dbfs": -12})
+    assert api["b"].audio()["tone"]["dbfs"] == -12.0
+    assert api["b"].call("/api/control", {"cmd": "set_tone", "on": True, "dbfs": 3})[0] == 400
+    only_2 = lambda db: (lambda p: (p[0] is None or p[0] < -100) and abs(p[1] - db) < 0.5)(peaks("a"))
+    until("only channel 2 has the tone, at the chosen level", lambda: only_2(-12), seconds=5)
+    api["b"].ok({"cmd": "set_tone", "on": True, "dbfs": -9})
+    until("and back to the default level", lambda: only_2(-9), seconds=5)
     api["b"].ok({"cmd": "set_tone", "on": False})
     assert api["b"].audio()["tone"]["channels"] == [2]
-    until("off again", lambda: silent("a"), seconds=5)
+    until("off again", lambda: silent("a"), seconds=10)
     assert api["b"].call("/api/control", {"cmd": "set_tone", "on": True, "channels": [3]})[0] == 400
     assert b.poll() is None, "the oscillator must not restart the audio"
 
@@ -131,7 +136,7 @@ def main():
     peak, k = max(map(abs, s)), 2 * math.cos(2 * math.pi * 997 / 48000)
     bad = sum(abs(s[i + 1] + s[i - 1] - k * s[i]) > peak * 1e-4 + 1024 for i in range(1, len(s) - 1))
     print(f"recorded tone: peak {peak / 2**31:.4f}, {len(s)} frames, {bad} glitches")
-    assert bad == 0 and abs(peak / 2**31 - 0.1) < 0.001
+    assert bad == 0 and abs(peak / 2**31 - 10**(-9 / 20)) < 0.001
     print("API test passed")
 
 

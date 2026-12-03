@@ -26,11 +26,14 @@ pub enum Request {
         rx: usize,
     },
     /// Test tone instead of the local device's audio, on the given transmit channels (from 1;
-    /// all when absent). The choice is kept for the next time. Immediate.
+    /// all when absent), at the given level (-60 to 0 dBFS). Both choices are kept for the next
+    /// time. Immediate.
     SetTone {
         on: bool,
         #[serde(default)]
         channels: Option<Vec<usize>>,
+        #[serde(default)]
+        dbfs: Option<f64>,
     },
     /// Receive and transmit channels, 0 to 64 each. Takes effect by restarting.
     SetChannels {

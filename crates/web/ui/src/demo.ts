@@ -7,6 +7,7 @@ const devices = [
   { name: 'DVS-Pablo', channels: ['01', '02'] },
 ]
 let tone = false
+let toneDbfs = -9
 let toneChannels: number[] = Array.from({ length: 16 }, (_, i) => i + 1)
 let counts = { rx: 24, tx: 16 }
 let loggedIn = true
@@ -32,7 +33,7 @@ function state(): State {
       source: s && { channel: s.channel, device: s.device, state: receiving ? 'receiving' : 'connecting' },
     }
   })
-  const tx: Channel[] = Array.from({ length: counts.tx }, (_, i) => ({ name: name(i), peak_db: tone && toneChannels.includes(i + 1) ? -20 : level(i + 20, t) }))
+  const tx: Channel[] = Array.from({ length: counts.tx }, (_, i) => ({ name: name(i), peak_db: tone && toneChannels.includes(i + 1) ? toneDbfs : level(i + 20, t) }))
   const stream = (active: boolean) => ({ open: true, active, drift_ppm: -3.2 + Math.sin(t / 5000), resyncs: 0, xruns: 0 })
   return {
     system: {
@@ -45,7 +46,7 @@ function state(): State {
       network: [{ name: 'eth0', up: true, mbps: 1000, address: '192.168.10.108', rx_bps: 3.1e6, tx_bps: 2.9e6, errors: 0 }],
     },
     audio: {
-      name: 'pi-dante', max_channels: 64, max_usb_channels: 27, version: '0.5.0', tone: { on: tone, hz: 1000, dbfs: -20, channels: toneChannels.filter((c) => c <= counts.tx) }, sample_rate: 48000,
+      name: 'pi-dante', max_channels: 64, max_usb_channels: 27, version: '0.5.0', tone: { on: tone, hz: 1000, dbfs: toneDbfs, channels: toneChannels.filter((c) => c <= counts.tx) }, sample_rate: 48000,
       latency_ms: 10, clock_ready: true, uptime_s: (t - began) / 1000, rx, tx,
       usb: { capture: stream(true), playback: stream(true) },
       devices,
@@ -63,6 +64,7 @@ function control(b: any) {
   if (b.cmd === 'set_tone') {
     tone = b.on
     if (b.channels) toneChannels = b.channels
+    if (b.dbfs !== undefined) toneDbfs = b.dbfs
   }
   if (b.cmd === 'set_channels' && (b.rx > 27 || b.tx > 27)) throw new Error('the USB sound card allows up to 27 channels each way')
   if (b.cmd === 'set_channels') {

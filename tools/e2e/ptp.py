@@ -91,7 +91,7 @@ def main():
     peak, k = max(map(abs, s)), 2 * math.cos(2 * math.pi * 997 / 48000)
     bad = [i for i in range(1, len(s) - 1) if abs(s[i + 1] + s[i - 1] - k * s[i]) > peak * 1e-3]
     print(f"audio: peak {peak / 2**31:.4f}, {len(s) / 48000:.0f} s, {len(bad)} glitches {bad[:5]}")
-    assert len(s) >= 48000 * 20 and abs(peak / 2**31 - 0.1) < 0.002 and not bad
+    assert len(s) >= 48000 * 20 and abs(peak / 2**31 - 10**(-9 / 20)) < 0.002 and not bad
     print("PTP test passed")
 
 

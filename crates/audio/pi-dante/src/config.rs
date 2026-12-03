@@ -84,7 +84,7 @@ impl Default for Config {
             device: "hw:UAC2Gadget".into(),
             tone: false,
             tone_hz: 1000.0,
-            tone_dbfs: -20.0,
+            tone_dbfs: -9.0,
             control_socket: pi_dante_control::AUDIO_SOCKET.into(),
             state_dir: "/var/lib/pi-dante".into(),
             subscriptions: Vec::new(),

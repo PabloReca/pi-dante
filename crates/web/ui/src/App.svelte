@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { ApiError, control, getState, login, logout, type State, type Stream } from './api'
-  import { duration, fixed } from './format'
-  import { t } from './i18n'
+  import { ApiError, control, getState, login, logout, type State } from './api'
+    import { t } from './i18n'
+  import Audio from './Audio.svelte'
   import Meters from './Meters.svelte'
   import Monitor from './Monitor.svelte'
-  import Confirm, { ask } from './Confirm.svelte'
+  import Confirm from './Confirm.svelte'
   import Logo from './Logo.svelte'
 
   let data = $state<State | null>(null)
@@ -84,61 +84,6 @@
     await refresh()
   }
 
-  let rxCount = $state<number | null>(null)
-  let txCount = $state<number | null>(null)
-  let maxCount = $derived(audio ? (audio.usb ? audio.max_usb_channels : audio.max_channels) : 0)
-  let countsChanged = $derived(
-    !!audio && rxCount !== null && txCount !== null && (rxCount !== audio.rx.length || txCount !== audio.tx.length),
-  )
-  let countsValid = $derived(
-    rxCount !== null && txCount !== null && rxCount >= 0 && txCount >= 0 && rxCount <= maxCount && txCount <= maxCount && rxCount + txCount > 0,
-  )
-  // Follow the device until the user edits a field.
-  let countsEdited = $state(false)
-  $effect(() => {
-    if (audio && !countsEdited) {
-      rxCount = audio.rx.length
-      txCount = audio.tx.length
-    }
-  })
-
-  async function setChannels() {
-    if (!(await ask(t.confirmChannels, t.apply))) return
-    await send({ cmd: 'set_channels', rx: rxCount, tx: txCount })
-    countsEdited = false
-  }
-
-  // The switch and the outputs move at once; the device follows within a poll.
-  let toneWanted = $state<{ on: boolean; channels: number[] } | null>(null)
-  let toneOn = $derived(toneWanted?.on ?? !!audio?.tone.on)
-  let toneChannels = $derived(toneWanted?.channels ?? audio?.tone.channels ?? [])
-  const same = (a: number[], b: number[]) => a.length === b.length && a.every((x, i) => x === b[i])
-  $effect(() => {
-    if (audio && toneWanted && toneWanted.on === audio.tone.on && same(toneWanted.channels, audio.tone.channels)) toneWanted = null
-  })
-  async function setTone(on: boolean, channels = toneChannels) {
-    toneWanted = { on, channels }
-    message = ''
-    try {
-      await control({ cmd: 'set_tone', on, channels })
-    } catch (e) {
-      toneWanted = null
-      message = (e as Error).message
-    }
-  }
-  let allOutputs = $derived(audio ? audio.tx.map((_, i) => i + 1) : [])
-  let toAll = $derived(same(toneChannels, allOutputs))
-  // From "All", a click picks only that output; then clicks add or remove outputs.
-  function toggleOutput(n: number) {
-    if (toAll) return setTone(toneOn, [n])
-    const next = toneChannels.includes(n) ? toneChannels.filter((x) => x !== n) : [...toneChannels, n].sort((a, b) => a - b)
-    if (next.length) setTone(toneOn, next)
-  }
-  let toneWhere = $derived(toAll ? t.allOutputs.toLowerCase() : toneChannels.map((n) => audio?.tx[n - 1]?.name ?? String(n)).join(', '))
-
-
-  const streamState = (s: Stream) => (s.active ? t.streaming : s.open ? t.idle : t.notOpen)
-
   let alerts = $derived.by(() => {
     const x = sys?.throttled
     if (!x) return []
@@ -189,93 +134,7 @@
     {:else}
       <div hidden={tab !== 'meters'}><Meters {audio} /></div>
       <main class="grid gap-4" hidden={tab !== 'audio'}>
-        <div class="grid items-stretch gap-4 md:grid-cols-2">
-          <section class="card">
-            <h2 class="card-title">{t.oscillator}</h2>
-            <button
-              class="group inline-flex cursor-pointer items-center gap-3 disabled:cursor-not-allowed disabled:opacity-60"
-              role="switch"
-              aria-checked={toneOn}
-              aria-label={t.oscillator}
-              disabled={!data.auth.logged_in}
-              onclick={() => setTone(!toneOn)}
-            >
-              <span class="relative h-6 w-11 rounded-full transition-colors duration-150 {toneOn ? 'bg-accent' : 'bg-line'}">
-                <span class="absolute top-0.5 left-0.5 size-5 rounded-full bg-white shadow transition-transform duration-150 {toneOn ? 'translate-x-5' : ''}"></span>
-              </span>
-              <span class="font-semibold {toneOn ? 'text-accent' : 'text-muted'}">{toneOn ? t.oscillatorOn : t.oscillatorOff}</span>
-            </button>
-            <div class="mt-3 flex flex-wrap gap-1" role="group" aria-label={t.oscillatorOutputs}>
-              <button
-                class="h-7 rounded border px-2 text-sm disabled:cursor-not-allowed disabled:opacity-60 {toAll ? 'border-accent bg-accent text-on-accent' : 'border-line bg-panel text-muted'}"
-                aria-pressed={toAll}
-                disabled={!data.auth.logged_in}
-                onclick={() => setTone(toneOn, allOutputs)}
-              >{t.allOutputs}</button>
-              {#each allOutputs as n}
-                {@const on = toneChannels.includes(n)}
-                <button
-                  class="h-7 w-9 rounded border font-mono text-xs tabular-nums disabled:cursor-not-allowed disabled:opacity-60 {on ? 'border-accent bg-accent text-on-accent' : 'border-line bg-panel text-muted'}"
-                  aria-pressed={on}
-                  aria-label="{t.output} {audio.tx[n - 1].name}"
-                  disabled={!data.auth.logged_in}
-                  onclick={() => toggleOutput(n)}
-                >{audio.tx[n - 1].name}</button>
-              {/each}
-            </div>
-            <p class="mt-2 mb-0 text-sm"><span class="text-muted">{t.toneOn}</span> <b class={toneOn ? 'text-accent' : ''}>{toneWhere}</b></p>
-            <p class="mt-2 mb-0 text-sm text-muted">{t.oscillatorHint.replace('{hz}', fixed(audio.tone.hz, 0)).replace('{db}', fixed(audio.tone.dbfs, 0))}</p>
-          </section>
-
-          <section class="card">
-            <h2 class="card-title">{t.channels}</h2>
-            <div class="flex flex-wrap items-end gap-2">
-              <label class="grid gap-1 text-sm text-muted">{t.rxCount}<input class="field w-24" type="number" min="0" max={maxCount} step="1" disabled={!canEdit} bind:value={rxCount} oninput={() => (countsEdited = true)} /></label>
-              <label class="grid gap-1 text-sm text-muted">{t.txCount}<input class="field w-24" type="number" min="0" max={maxCount} step="1" disabled={!canEdit} bind:value={txCount} oninput={() => (countsEdited = true)} /></label>
-              <button class="btn btn-primary" disabled={!canEdit || !countsChanged || !countsValid} onclick={setChannels}>{t.apply}</button>
-            </div>
-            <p class="mt-3 mb-0 text-sm text-muted">{t.channelsHint.replace('{max}', String(audio.max_channels)).replace('{usb}', String(audio.max_usb_channels))}</p>
-          </section>
-
-          {#if audio.usb}
-            <section class="card">
-              <h2 class="card-title">{t.usbAudio}</h2>
-              <table class="w-full text-sm tabular-nums">
-                <thead>
-                  <tr class="text-left text-muted">
-                    <th class="pb-1 font-normal"></th>
-                    <th class="pb-1 text-right font-semibold text-ink">{t.fromComputer}</th>
-                    <th class="pb-1 text-right font-semibold text-ink">{t.toComputer}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {#each [[t.state, streamState], [t.drift, (x: Stream) => (x.active ? `${fixed(x.drift_ppm, 1)} ppm` : '–')], [t.resyncs, (x: Stream) => String(x.resyncs)], [t.xruns, (x: Stream) => String(x.xruns)]] as [label, show]}
-                    {@const f = show as (x: Stream) => string}
-                    <tr>
-                      <th class="py-0.5 text-left font-normal text-muted">{label}</th>
-                      <td class="py-0.5 text-right">{f(audio.usb.capture)}</td>
-                      <td class="py-0.5 text-right">{f(audio.usb.playback)}</td>
-                    </tr>
-                  {/each}
-                </tbody>
-              </table>
-            </section>
-          {/if}
-          <section class="card">
-            <h2 class="card-title">{t.audioCard}</h2>
-            <dl class="kv mb-3">
-              <dt>{t.latency}</dt><dd>{fixed(audio.latency_ms, 1)} ms</dd>
-              <dt>{t.uptime}</dt><dd>{duration(audio.uptime_s)}</dd>
-            </dl>
-            <button class="btn" disabled={!canEdit} onclick={async () => (await ask(t.confirmRestart, t.restart)) && send({ cmd: 'restart' })}>{t.restart}</button>
-          </section>
-        </div>
-
-        <section class="card">
-          <h2 class="card-title">{t.outputs}</h2>
-          <p class="m-0">{audio.tx.length ? t.outputsCount.replace('{n}', String(audio.tx.length)).replace('{last}', audio.tx[audio.tx.length - 1].name) : t.noChannels}</p>
-          <p class="mt-2 mb-0 text-sm text-muted">{t.outputsHint}</p>
-        </section>
+        <Audio {audio} loggedIn={data.auth.logged_in} {canEdit} {send} onerror={(m) => (message = m)} />
       </main>
     {/if}
     <footer class="my-5 text-center text-sm text-muted">pi-dante {data.version} · {t.unofficial}</footer>
