@@ -108,26 +108,31 @@
     countsEdited = false
   }
 
-  // The switch moves at once; the device follows within a poll.
-  let toneWanted = $state<boolean | null>(null)
-  let toneOn = $derived(toneWanted ?? !!audio?.tone.on)
+  // The switch and the outputs move at once; the device follows within a poll.
+  let toneWanted = $state<{ on: boolean; channels: number[] } | null>(null)
+  let toneOn = $derived(toneWanted?.on ?? !!audio?.tone.on)
+  let toneChannels = $derived(toneWanted?.channels ?? audio?.tone.channels ?? [])
+  const same = (a: number[], b: number[]) => a.length === b.length && a.every((x, i) => x === b[i])
   $effect(() => {
-    if (audio && toneWanted === audio.tone.on) toneWanted = null
+    if (audio && toneWanted && toneWanted.on === audio.tone.on && same(toneWanted.channels, audio.tone.channels)) toneWanted = null
   })
-  async function setTone(on: boolean) {
-    toneWanted = on
+  async function setTone(on: boolean, channels = toneChannels) {
+    toneWanted = { on, channels }
     message = ''
     try {
-      await control({ cmd: 'set_tone', on })
+      await control({ cmd: 'set_tone', on, channels })
     } catch (e) {
       toneWanted = null
       message = (e as Error).message
     }
   }
+  let allOutputs = $derived(audio ? audio.tx.map((_, i) => i + 1) : [])
+  let toAll = $derived(same(toneChannels, allOutputs))
+  function toggleOutput(n: number) {
+    const next = toneChannels.includes(n) ? toneChannels.filter((x) => x !== n) : [...toneChannels, n].sort((a, b) => a - b)
+    if (next.length) setTone(toneOn, next)
+  }
 
-  const BANK = 8
-  const banks = <T,>(list: T[]) => Array.from({ length: Math.ceil(list.length / BANK) }, (_, b) => list.slice(b * BANK, b * BANK + BANK))
-  const stateColor = { receiving: 'text-ok', failed: 'text-bad', searching: 'text-warn', connecting: 'text-warn' }
 
   const streamState = (s: Stream) => (s.active ? t.streaming : s.open ? t.idle : t.notOpen)
 
@@ -197,6 +202,24 @@
               </span>
               <span class="font-semibold {toneOn ? 'text-accent' : 'text-muted'}">{toneOn ? t.oscillatorOn : t.oscillatorOff}</span>
             </button>
+            <div class="mt-3 flex flex-wrap gap-1" role="group" aria-label={t.oscillatorOutputs}>
+              <button
+                class="h-7 rounded border px-2 text-sm disabled:cursor-not-allowed disabled:opacity-60 {toAll ? 'border-accent bg-accent text-on-accent' : 'border-line bg-well'}"
+                aria-pressed={toAll}
+                disabled={!data.auth.logged_in}
+                onclick={() => setTone(toneOn, allOutputs)}
+              >{t.allOutputs}</button>
+              {#each allOutputs as n}
+                {@const on = toneChannels.includes(n)}
+                <button
+                  class="h-7 w-9 rounded border font-mono text-xs tabular-nums disabled:cursor-not-allowed disabled:opacity-60 {on ? 'border-accent text-accent' : 'border-line bg-well text-muted'} {on && !toAll ? 'bg-accent/10' : ''}"
+                  aria-pressed={on}
+                  aria-label="{t.output} {audio.tx[n - 1].name}"
+                  disabled={!data.auth.logged_in}
+                  onclick={() => toggleOutput(n)}
+                >{audio.tx[n - 1].name}</button>
+              {/each}
+            </div>
             <p class="mt-3 mb-0 text-sm text-muted">{t.oscillatorHint.replace('{hz}', fixed(audio.tone.hz, 0)).replace('{db}', fixed(audio.tone.dbfs, 0))}</p>
           </section>
 
@@ -243,29 +266,6 @@
             <button class="btn" disabled={!canEdit} onclick={async () => (await ask(t.confirmRestart, t.restart)) && send({ cmd: 'restart' })}>{t.restart}</button>
           </section>
         </div>
-
-        <section class="card">
-          <h2 class="card-title">{t.inputs}</h2>
-          {#if audio.rx.length}
-            <div class="grid grid-cols-[repeat(auto-fill,minmax(min(17rem,100%),1fr))] gap-3">
-              {#each banks(audio.rx) as bank}
-                <ul class="m-0 list-none rounded-md border border-line p-0">
-                  {#each bank as c}
-                    <li class="flex items-center gap-3 border-t border-line px-3 py-1.5 text-sm first:border-t-0">
-                      <span class="w-6 tabular-nums">{c.name}</span>
-                      <span class="min-w-0 flex-1 truncate {c.source ? '' : 'text-muted'}" aria-label="{t.source} {c.name}">{c.source ? `${c.source.device} · ${c.source.channel}` : t.none}</span>
-                      <span class="text-xs {c.source ? stateColor[c.source.state] : ''}">{c.source ? t[c.source.state] : ''}</span>
-                      <span class="size-2 rounded-full {c.peak_db !== null ? 'bg-ok' : 'bg-well'}" title={t.signal}></span>
-                    </li>
-                  {/each}
-                </ul>
-              {/each}
-            </div>
-          {:else}
-            <p class="text-muted">{t.noChannels}</p>
-          {/if}
-          <p class="mt-3 mb-0 text-sm text-muted">{t.inputsHint}</p>
-        </section>
 
         <section class="card">
           <h2 class="card-title">{t.outputs}</h2>

@@ -23,7 +23,7 @@ export interface Audio {
   max_usb_channels: number
   version: string
   /** Test tone on every output, instead of the computer's audio. */
-  tone: { on: boolean; hz: number; dbfs: number }
+  tone: { on: boolean; hz: number; dbfs: number; channels: number[] }
   sample_rate: number
   latency_ms: number
   clock_ready: boolean

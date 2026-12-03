@@ -11,10 +11,7 @@ use pi_dante_control::Stream;
 use pi_dante_engine::{Config, DeviceToNet, MediaRing, NetToDevice};
 use std::sync::PoisonError;
 use std::{
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
-    },
+    sync::{Arc, Mutex},
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -56,8 +53,8 @@ fn report(what: &str, last: &mut Instant, s: &Stream) {
 }
 
 /// `latency` is the safety margin in frames.
-/// While `tone` is on, the oscillator owns the ring and the computer's audio is dropped.
-pub fn capture(device: String, latency: usize, mut clock: Clock, ring: Arc<MediaRing>, stats: Stats, tone: Arc<AtomicBool>) {
+/// Channels taken by the oscillator are left alone (see MediaRing::reserve).
+pub fn capture(device: String, latency: usize, mut clock: Clock, ring: Arc<MediaRing>, stats: Stats) {
     let channels = ring.channels();
     let mut bridge = DeviceToNet::new(channels, bridge_config(crate::TX_LEAD));
     let mut buf = vec![0i32; PERIOD * channels];
@@ -104,11 +101,6 @@ pub fn capture(device: String, latency: usize, mut clock: Clock, ring: Arc<Media
             if !s.active {
                 info!("capture: receiving from host");
                 s.active = true;
-            }
-            if tone.load(Ordering::Relaxed) {
-                // Starts again from the current position when the oscillator stops.
-                bridge.stop();
-                continue;
             }
             bridge.process(&buf[..n * channels], now, queued, &ring);
             s.drift_ppm = bridge.drift_ppm();

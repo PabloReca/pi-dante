@@ -25,9 +25,12 @@ pub enum Request {
     Unsubscribe {
         rx: usize,
     },
-    /// Test tone on every transmit channel instead of the local device's audio. Immediate.
+    /// Test tone instead of the local device's audio, on the given transmit channels (from 1;
+    /// all when absent). The choice is kept for the next time. Immediate.
     SetTone {
         on: bool,
+        #[serde(default)]
+        channels: Option<Vec<usize>>,
     },
     /// Receive and transmit channels, 0 to 64 each. Takes effect by restarting.
     SetChannels {
@@ -71,6 +74,8 @@ pub struct Tone {
     pub on: bool,
     pub hz: f64,
     pub dbfs: f64,
+    /// Transmit channels it goes to, from 1.
+    pub channels: Vec<usize>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

@@ -2,11 +2,10 @@
   import type { Audio, Channel } from './api'
   import { t } from './i18n'
   import Meter from './Meter.svelte'
+  import { MARKS, position } from './meterScale'
 
   let { audio }: { audio: Audio } = $props()
   const BANK = 8
-  /** dB marks on the scale, as a share of the -60…0 range from the top. */
-  const MARKS = [0, -6, -12, -24, -36, -48]
 
   const banks = (list: Channel[]) =>
     Array.from({ length: Math.ceil(list.length / BANK) }, (_, b) => ({ first: b * BANK, channels: list.slice(b * BANK, b * BANK + BANK) }))
@@ -18,10 +17,15 @@
     {#if list.length}
       <div class="flex flex-wrap gap-3">
         {#each banks(list) as bank}
-          <div class="flex gap-1 rounded-md border border-line bg-bg/40 px-2 pt-1 pb-2" role="group" aria-label="{title} {bank.first + 1}–{bank.first + bank.channels.length}">
-            <div class="relative mt-5 mb-6 w-6 text-right text-[10px] text-muted" aria-hidden="true">
+          <div
+            class="flex gap-0.5 rounded-md bg-[#141416] px-2.5 pt-2.5 pb-2 shadow-[inset_0_0_0_1px_#26262b]"
+            role="group"
+            aria-label="{title} {bank.first + 1}–{bank.first + bank.channels.length}"
+          >
+            <!-- Same height and offsets as the meters' bars. -->
+            <div class="relative mt-[24px] mb-[17px] h-48 w-6 font-mono text-[9px] text-[#8b8b94]" aria-hidden="true">
               {#each MARKS as m}
-                <span class="absolute right-0 -translate-y-1/2 tabular-nums" style:top="{(m / -60) * 100}%">{m}</span>
+                <span class="absolute right-1 translate-y-1/2 tabular-nums" style:bottom="{position(m) * 100}%">{m === 0 ? '0' : String(m).replace('-', '−')}</span>
               {/each}
             </div>
             {#each bank.channels as c}

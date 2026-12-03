@@ -1,9 +1,11 @@
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 
 /// Multi-channel sample ring indexed by media clock position.
 pub struct MediaRing {
     channels: Vec<Box<[AtomicI32]>>,
     mask: usize,
+    /// Channels kept for a second writer (the oscillator): bit i is channel i.
+    reserved: AtomicU64,
 }
 
 impl MediaRing {
@@ -11,7 +13,11 @@ impl MediaRing {
     pub fn new(channels: usize, frames: usize) -> Self {
         assert!(frames.is_power_of_two());
         let channels = (0..channels).map(|_| (0..frames).map(|_| AtomicI32::new(0)).collect()).collect();
-        Self { channels, mask: frames - 1 }
+        Self {
+            channels,
+            mask: frames - 1,
+            reserved: AtomicU64::new(0),
+        }
     }
 
     pub fn channels(&self) -> usize {
@@ -26,15 +32,35 @@ impl MediaRing {
         &self.channels[index]
     }
 
-    /// Write interleaved frames starting at `pos`.
+    /// Write interleaved frames starting at `pos`, except on reserved channels.
     pub fn write(&self, pos: usize, interleaved: &[i32]) {
+        self.write_where(pos, interleaved, !self.reserved())
+    }
+
+    /// Write interleaved frames starting at `pos`, only on reserved channels.
+    pub fn write_reserved(&self, pos: usize, interleaved: &[i32]) {
+        self.write_where(pos, interleaved, self.reserved())
+    }
+
+    /// Channels that `write` leaves alone, as a bit mask (channel 0 is bit 0). Up to 64 channels.
+    pub fn reserved(&self) -> u64 {
+        self.reserved.load(Ordering::Relaxed)
+    }
+
+    pub fn reserve(&self, channels: u64) {
+        self.reserved.store(channels, Ordering::Relaxed);
+    }
+
+    fn write_where(&self, pos: usize, interleaved: &[i32], channels: u64) {
         let n = self.channels.len();
-        if n == 0 {
+        if n == 0 || channels == 0 {
             return;
         }
         for (i, frame) in interleaved.chunks_exact(n).enumerate() {
-            for (ch, s) in self.channels.iter().zip(frame) {
-                ch[pos.wrapping_add(i) & self.mask].store(*s, Ordering::Relaxed);
+            for (c, (ch, s)) in self.channels.iter().zip(frame).enumerate() {
+                if channels >> c & 1 == 1 {
+                    ch[pos.wrapping_add(i) & self.mask].store(*s, Ordering::Relaxed);
+                }
             }
         }
     }
@@ -71,5 +97,29 @@ impl MediaRing {
                 ch[pos.wrapping_add(i) & self.mask].store(0, Ordering::Relaxed);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reserved_channels_have_one_writer() {
+        let r = MediaRing::new(3, 8);
+        r.write(0, &[1, 1, 1]);
+        r.reserve(0b010);
+        r.write(1, &[2, 2, 2]);
+        r.write_reserved(1, &[9, 9, 9]);
+        r.write_reserved(2, &[9, 9, 9]);
+        let mut out = [0; 9];
+        r.take(0, &mut out);
+        assert_eq!(out, [1, 1, 1, 2, 9, 2, 0, 9, 0]);
+        r.reserve(0);
+        r.write_reserved(3, &[5, 5, 5]);
+        r.write(3, &[4, 4, 4]);
+        let mut out = [0; 3];
+        r.take(3, &mut out);
+        assert_eq!(out, [4, 4, 4]);
     }
 }

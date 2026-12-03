@@ -1,18 +1,47 @@
 <script lang="ts">
-  import { fixed } from './format'
+  import { FLOOR, MARKS, position, zoneColor, zoneGradient } from './meterScale'
 
   let { db, name, label }: { db: number | null; name: string; label: string } = $props()
-  const FLOOR = -60
-  let level = $derived(db === null ? 0 : Math.max(0, Math.min(100, ((db - FLOOR) / -FLOOR) * 100)))
+
+  const HOLD_MS = 1500
+  const CLIP_MS = 2000
+  const gradient = zoneGradient()
+
+  // Peak hold: the highest recent level stays for a moment, then follows the signal down.
+  let hold = $state<number | null>(null)
+  let heldAt = 0
+  let clipAt = $state(-Infinity)
+  let now = $state(Date.now())
+  $effect(() => {
+    const t = Date.now()
+    now = t
+    if (db !== null && (hold === null || db >= hold || t - heldAt > HOLD_MS)) {
+      hold = db
+      heldAt = t
+    } else if (db === null && t - heldAt > HOLD_MS) hold = null
+    if (db !== null && db >= -0.5) clipAt = t
+  })
+  let lit = $derived(position(db) * 100)
+  let holdAt = $derived(position(hold) * 100)
+  let clipping = $derived(now - clipAt < CLIP_MS)
+  const show = (v: number | null) => (v === null ? '−∞' : v.toFixed(v > -10 ? 1 : 0).replace('-', '−'))
 </script>
 
-<div class="flex w-7 flex-col items-center gap-1" role="meter" aria-label={label} aria-valuemin={FLOOR} aria-valuemax="0" aria-valuenow={db ?? FLOOR}>
-  <span class="text-[10px] text-muted tabular-nums">{db === null ? '−∞' : fixed(db, 0).replace('-', '−')}</span>
-  <div class="relative h-40 w-3 overflow-hidden rounded-sm bg-well">
-    <div
-      class="absolute inset-0 bg-linear-to-t from-ok from-78% via-warn via-90% to-bad transition-[clip-path] duration-200 ease-linear"
-      style:clip-path="inset({100 - level}% 0 0 0)"
-    ></div>
+<div class="flex w-8 flex-col items-center" role="meter" aria-label={label} aria-valuemin={FLOOR} aria-valuemax="0" aria-valuenow={db ?? FLOOR}>
+  <span class="mb-1 font-mono text-[10px] leading-none tabular-nums" style:color={hold === null ? '#6b6b73' : zoneColor(hold)}>{show(hold)}</span>
+  <span class="mb-1 h-1.5 w-3 rounded-[1px] {clipping ? 'bg-[#ff3b3b] shadow-[0_0_6px_#ff3b3b]' : 'bg-[#3a1414]'}" title="clip"></span>
+  <div class="relative h-48 w-3">
+    <!-- Unlit segments show the zones faintly, like LEDs that are off. -->
+    <div class="absolute inset-0 opacity-[0.16]" style:background={gradient}></div>
+    <div class="absolute inset-0 transition-[clip-path] duration-150 ease-out" style:background={gradient} style:clip-path="inset({100 - lit}% 0 0 0)"></div>
+    <!-- Gaps between segments. -->
+    <div class="absolute inset-0 bg-[repeating-linear-gradient(to_top,transparent_0_3px,#141416_3px_4px)]"></div>
+    {#if hold !== null}
+      <div class="absolute inset-x-0 h-0.5" style:bottom="calc({holdAt}% - 1px)" style:background={zoneColor(hold)}></div>
+    {/if}
+    {#each MARKS as m}
+      <span class="absolute -left-1 h-px w-1 bg-[#5c5c66]" style:bottom="{position(m) * 100}%"></span>
+    {/each}
   </div>
-  <span class="text-xs tabular-nums">{name}</span>
+  <span class="mt-1.5 font-mono text-[11px] leading-none text-[#d4d4d8] tabular-nums">{name}</span>
 </div>
