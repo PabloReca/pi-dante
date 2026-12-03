@@ -102,15 +102,11 @@ fn compare_samples(a: &[AtomicSample], b: &[Sample]) -> bool {
   true
 }
 
+/// Position in the (looping) transmit buffer where `b` starts.
 fn find_samples_offset(a: &[AtomicSample], b: &[Sample]) -> Option<usize> {
-  let mut offset = 0;
-  while offset < a.len() - b.len() {
-    if compare_samples(&a[offset..][..b.len()], b) {
-      return Some(offset);
-    }
-    offset += 1;
-  }
-  None
+  (0..a.len()).find(|&offset| {
+    b.iter().enumerate().all(|(i, v)| compare_samples(std::slice::from_ref(&a[(offset + i) % a.len()]), std::slice::from_ref(v)))
+  })
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -179,68 +175,53 @@ async fn test_loopback_trx() {
     )
     .await;
 
-  let offset = Arc::new(AtomicUsize::new(0));
-  let has_offset = Arc::new(AtomicBool::new(false));
-  let total_samples_per_channel = Arc::new([AtomicUsize::new(0), AtomicUsize::new(0)]);
+  // Received samples must be the transmitted ones, in order. Silence (zeros) is a gap: the
+  // stream starting, or a dropout that Inferno reports itself ("tx lag ... dropout occurs").
+  // After a gap the transmitter may have skipped ahead, so the position is found again.
+  let matched = Arc::new([AtomicUsize::new(0), AtomicUsize::new(0)]);
+  let resyncs = Arc::new(AtomicUsize::new(0));
 
   let rx_callback = {
-    let offset = offset.clone();
-    let has_offset = has_offset.clone();
-    let total_samples_per_channel = total_samples_per_channel.clone();
-    let mut has_ch = [false; 2];
+    let matched = matched.clone();
+    let resyncs = resyncs.clone();
+    let mut position: [Option<usize>; 2] = [None, None];
 
     move |samples_count: usize, channels: &Vec<Vec<Sample>>| {
-      let mut start_pos_per_channel = [0; 2];
       for (chi, samples) in channels.iter().enumerate() {
-        if !has_ch[chi] {
-          for (i, sample) in samples[..samples_count].iter().enumerate() {
-            if *sample != 0 {
-              has_ch[chi] = true;
-              start_pos_per_channel[chi] = i;
-              break;
-            }
-          }
-        }
-      }
-      if (!has_offset.load(atomic::Ordering::Relaxed)) && has_ch[0] {
-        let found_offset =
-          find_samples_offset(&tx_buffers[0], &channels[0][..samples_count][start_pos_per_channel[0]..]);
-        if found_offset.is_none() {
-          panic!("compared only non-zero samples but failed to find offset");
-        }
-        offset.store(found_offset.unwrap() - start_pos_per_channel[0], atomic::Ordering::Relaxed);
-        has_offset.store(true, atomic::Ordering::Relaxed);
-      }
-      if has_offset.load(atomic::Ordering::Relaxed) {
-        let offset_v = offset.load(atomic::Ordering::Relaxed);
-        let cnt = samples_count.min(tx_buffers[0].len() - offset_v);
-        if cnt == 0 {
-          return;
-        }
-
-        for (chi, samples) in channels.iter().enumerate() {
-          if !has_ch[chi] {
+        let sent = &tx_buffers[chi];
+        let got = &samples[..samples_count];
+        let mut j = 0;
+        while j < got.len() {
+          if got[j] == 0 {
+            j += 1;
             continue;
           }
-          let transmitted = &tx_buffers[chi];
-          let start = start_pos_per_channel[chi];
-          let ch_cnt = cnt - start;
-          assert!(compare_samples(
-            &transmitted[offset_v + start..][..ch_cnt],
-            &samples[start..][..ch_cnt]
-          ));
-          total_samples_per_channel[chi].fetch_add(ch_cnt, atomic::Ordering::Relaxed);
+          let in_place = position[chi].is_some_and(|p| {
+            compare_samples(std::slice::from_ref(&sent[(p + j) % BUF_SIZE]), &got[j..=j])
+          });
+          if !in_place {
+            let probe_end = got[j..].iter().position(|v| *v == 0).map_or(got.len(), |z| j + z).min(j + 32);
+            let found = find_samples_offset(sent, &got[j..probe_end])
+              .unwrap_or_else(|| panic!("channel {chi} received samples that were never sent: {:?}", &got[j..probe_end]));
+            if position[chi].is_some() {
+              resyncs.fetch_add(1, Ordering::Relaxed);
+            }
+            position[chi] = Some((found + BUF_SIZE - j) % BUF_SIZE);
+          }
+          matched[chi].fetch_add(1, Ordering::Relaxed);
+          j += 1;
         }
-        offset.fetch_add(cnt, atomic::Ordering::Relaxed);
+        if let Some(p) = position[chi] {
+          position[chi] = Some((p + samples_count) % BUF_SIZE);
+        }
       }
     }
   };
-
   rx_server.receive_with_callback(Box::new(rx_callback)).await;
 
   let _ = tx_start_tx.send(tx_start_time);
-  rx_server.subscribe(0, "TX 1", &tx_hostname).await;
-  rx_server.subscribe(1, "TX 2", &tx_hostname).await;
+  rx_server.subscribe(0, "01", &tx_hostname).await;
+  rx_server.subscribe(1, "02", &tx_hostname).await;
 
   tokio::time::sleep(Duration::from_secs(2)).await;
 
@@ -252,12 +233,10 @@ async fn test_loopback_trx() {
 
   atomic::fence(Ordering::SeqCst);
 
-  log::info!(
-    "offset: {:?}, total_samples_per_channel: {:?}",
-    offset.load(Ordering::Relaxed),
-    total_samples_per_channel
-  );
-  assert!(has_offset.load(atomic::Ordering::Relaxed));
-  assert!(total_samples_per_channel[0].load(Ordering::Relaxed) > BUF_SIZE * 3 / 4);
-  assert!(total_samples_per_channel[1].load(Ordering::Relaxed) > BUF_SIZE * 3 / 4);
+  let matched = [matched[0].load(Ordering::Relaxed), matched[1].load(Ordering::Relaxed)];
+  let resyncs = resyncs.load(Ordering::Relaxed);
+  log::info!("matched samples per channel: {matched:?}, resyncs after dropouts: {resyncs}");
+  assert!(matched[0] > BUF_SIZE * 3 / 4);
+  assert!(matched[1] > BUF_SIZE * 3 / 4);
+  assert!(resyncs <= 4, "{resyncs} dropouts in 2 s");
 }

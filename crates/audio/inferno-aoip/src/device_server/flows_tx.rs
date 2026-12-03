@@ -196,14 +196,14 @@ impl<P: ProxyToSamplesBuffer> FlowsTransmitterInternal<P> {
           }
         }
         let to_send = 9 + stride * flow.fpp;
-        if let Ok(written) = flow.socket.send(&pbuff[0..to_send]) {
-          if written == to_send {
+        match flow.socket.send(&pbuff[0..to_send]) {
+          Ok(written) if written == to_send => {
             flow.next_ts = flow.next_ts.wrapping_add(flow.fpp.try_into().unwrap());
-          } else {
-            warn!("written {written}, should have {to_send}");
           }
-        } else {
-          warn!("send returned error");
+          Ok(written) => warn!("written {written}, should have {to_send}"),
+          Err(e) => {
+            warn!("send returned error: {e}");
+          }
         }
         iterations += 1;
         if (iterations % 16) == 0 {
