@@ -11,11 +11,27 @@ Turn a Raspberry Pi 5 into a USB audio interface for audio-over-IP networks, com
 | Network audio, 2x2 at 48 kHz | Tested between two instances with a simulated clock |
 | USB audio, following the computer's clock | Tested with a virtual sound card, also 100 ppm off |
 | PTPv1 clock: leads while no other device does | Leads on a network without a leader and Dante Virtual Soundcard follows it; handing over to a real leader not tested yet |
-| Web UI and API: audio, meters in banks of 8, monitoring charts (last hour) | Tested in a browser and end to end |
+| Web UI and API: oscillator on any outputs, meters, monitoring charts and logs (last hour) | Tested in a browser and end to end |
 | Channels: 0 to 64 each way over the network, up to 27 over USB | Unit tests; network counts not tested with real Dante hardware yet |
 | PTPv1 clock (follower) | Starts and waits for a leader; not tested with one yet in this version |
 | USB-C to a Mac, Pi on PoE | Shows up as one sound card at 480 Mbit/s; audio not tested yet |
 | Real Dante hardware, Windows, long runs | **Not tested yet** |
+
+## Pending
+
+- **Clock status in Dante Controller.** Dante Controller shows no clock information for pi-dante: Inferno answers the conmon status block 0x8001 (port 8708) with an empty stub. Needs the block's format, captured from a real device or Dante Virtual Soundcard.
+- **Handing the clock over to a real Dante leader.** pi-dante leads when nobody else does and steps back for a better leader; tested with Dante Virtual Soundcard and between two Pis, not with Dante hardware.
+- **USB 64x64.** Today 27 channels each way (the kernel gadget's channel mask). Needs high-bandwidth isochronous transfers on dwc2 (FIFO overlay), patched f_uac2/u_audio, 24-bit by default, a per-direction limit from the link's bandwidth, then Mac and Windows (ASIO4ALL) tests.
+- **Statime's `test_software_timestamping`** fails on kernel 7.2 (Podman's VM) over loopback; the clock works on the Pi's 6.18. Check on newer kernels.
+- **Major updates of vendored crates** (Inferno, Searchfire): rand 0.10, interprocess 2, binary_serde 2, thiserror 2, trust-dns to hickory.
+
+## Hardware
+
+What it is being built and tried on:
+
+- Raspberry Pi 5
+- Waveshare PoE HAT (exact model not identified): power and network over one cable
+- **Board modification:** the MOSFET marked G73, next to the USB-C port, is removed (desoldered, nothing bridged in its place). It is only needed to connect USB-C to a computer while the Pi is on PoE, see [Power](#power)
 
 ## Requirements
 
@@ -53,11 +69,13 @@ sudo pi-dante usb enable    # edits config.txt and keeps a backup
 sudo reboot
 ```
 
-Then connect the USB-C port to the computer: the Pi bridges it to the network. The oscillator in the web sends a test tone instead, switched on and off at once. `sudo pi-dante usb disable` undoes it.
+Then connect the USB-C port to the computer: the Pi bridges it to the network. The oscillator in the web sends a test tone instead, to all outputs or a single one, at -60 to 0 dBFS (-9 by default); changes take effect at once. `sudo pi-dante usb disable` undoes it.
 
 The card shows up as one device named "pi-dante". That needs the one-clock kernel module the package builds with DKMS (`sudo apt install dkms linux-headers-rpi-2712` first, see `packaging/uac2`); without it the computer shows two devices.
 
-**Power:** on PoE, the Pi 5 puts its 5 V on the USB-C port. A USB cable then joins two 5 V supplies, and a Mac did not connect at all. It worked only after removing the protection MOSFET marked G73 next to the USB-C port, which cuts that path (the Pi can then no longer be powered over USB-C). That is a board modification at your own risk.
+#### Power
+
+On PoE, the Pi 5 puts its 5 V on the USB-C port. A USB cable then joins two 5 V supplies, and a Mac did not connect at all. It worked only after removing the protection MOSFET marked G73 next to the USB-C port, which cuts that path (the Pi can then no longer be powered over USB-C). With it removed, a Mac connected directly while the Pi was on PoE. That is a board modification at your own risk.
 
 ### Clock leader
 
