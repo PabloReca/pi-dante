@@ -1,4 +1,4 @@
-// Fake device for `npm run demo`: the UI without a Raspberry Pi. Not part of the build.
+// Fake device for `pnpm demo`: the UI without a Raspberry Pi. Not part of the build.
 import type { Channel, History, State } from './api'
 
 const name = (i: number) => String(i + 1).padStart(2, '0')

@@ -69,7 +69,7 @@ Its clock uses software timestamps: fine for software devices, not as good as a 
 
 ```sh
 sudo apt install build-essential pkg-config libasound2-dev
-(cd crates/web/ui && npm ci && npm run build)
+(cd crates/web/ui && pnpm install --frozen-lockfile && pnpm build)
 cargo build --release --locked -p pi-dante
 ```
 

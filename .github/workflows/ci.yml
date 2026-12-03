@@ -17,14 +17,19 @@ jobs:
         working-directory: crates/web/ui
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: pnpm/action-setup@v6
         with:
-          node-version: 24
-      - run: npm ci
-      - run: npm run check
-      - run: npm run build
-      - run: npx playwright install --with-deps chromium-headless-shell
-      - run: npm run e2e
+          package_json_file: crates/web/ui/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+          cache-dependency-path: crates/web/ui/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - run: pnpm build
+      - run: pnpm exec playwright install --with-deps chromium-headless-shell
+      - run: pnpm e2e
       - uses: actions/upload-artifact@v4
         with:
           name: ui
