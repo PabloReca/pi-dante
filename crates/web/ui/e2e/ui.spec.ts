@@ -243,7 +243,7 @@ test('the oscillator switches at once, without asking or restarting', async ({ p
   const { sent } = await open(page, (s) => (s.auth.logged_in = true))
   const tone = page.getByRole('switch', { name: 'Oscillator' })
   await expect(tone).toHaveAttribute('aria-checked', 'false')
-  await expect(page.getByText('1,000 Hz at -20 dBFS on the chosen outputs')).toBeVisible()
+  await expect(page.getByText('1,000 Hz at -20 dBFS on the outputs in red')).toBeVisible()
   await tone.click()
   // Before any answer from the device.
   await expect(tone).toHaveAttribute('aria-checked', 'true', { timeout: 100 })
@@ -275,15 +275,19 @@ test('the oscillator goes to all outputs or the chosen ones', async ({ page }) =
   const out1 = page.getByRole('button', { name: 'Output TX 1' })
   const out2 = page.getByRole('button', { name: 'Output TX 2' })
   await expect(all).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByText('Tone on: all')).toBeVisible()
   await page.getByRole('switch', { name: 'Oscillator' }).click()
-  await out1.click()
-  await expect(out1).toHaveAttribute('aria-pressed', 'false', { timeout: 100 })
+  // From All, a click keeps only that output.
+  await out2.click()
+  await expect(out2).toHaveAttribute('aria-pressed', 'true', { timeout: 100 })
+  await expect(out1).toHaveAttribute('aria-pressed', 'false')
   await expect(all).toHaveAttribute('aria-pressed', 'false')
-  // The last output cannot be taken away.
+  await expect(page.getByText('Tone on: TX 2')).toBeVisible()
+  // The last output cannot be taken away; others are added.
   await out2.click()
   await expect(out2).toHaveAttribute('aria-pressed', 'true')
-  await all.click()
-  await expect(out1).toHaveAttribute('aria-pressed', 'true', { timeout: 100 })
+  await out1.click()
+  await expect(all).toHaveAttribute('aria-pressed', 'true', { timeout: 100 })
   await expect.poll(() => sent).toEqual([
     { cmd: 'set_tone', on: true, channels: [1, 2] },
     { cmd: 'set_tone', on: true, channels: [2] },

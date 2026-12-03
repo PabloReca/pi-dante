@@ -128,10 +128,13 @@
   }
   let allOutputs = $derived(audio ? audio.tx.map((_, i) => i + 1) : [])
   let toAll = $derived(same(toneChannels, allOutputs))
+  // From "All", a click picks only that output; then clicks add or remove outputs.
   function toggleOutput(n: number) {
+    if (toAll) return setTone(toneOn, [n])
     const next = toneChannels.includes(n) ? toneChannels.filter((x) => x !== n) : [...toneChannels, n].sort((a, b) => a - b)
     if (next.length) setTone(toneOn, next)
   }
+  let toneWhere = $derived(toAll ? t.allOutputs.toLowerCase() : toneChannels.map((n) => audio?.tx[n - 1]?.name ?? String(n)).join(', '))
 
 
   const streamState = (s: Stream) => (s.active ? t.streaming : s.open ? t.idle : t.notOpen)
@@ -204,7 +207,7 @@
             </button>
             <div class="mt-3 flex flex-wrap gap-1" role="group" aria-label={t.oscillatorOutputs}>
               <button
-                class="h-7 rounded border px-2 text-sm disabled:cursor-not-allowed disabled:opacity-60 {toAll ? 'border-accent bg-accent text-on-accent' : 'border-line bg-well'}"
+                class="h-7 rounded border px-2 text-sm disabled:cursor-not-allowed disabled:opacity-60 {toAll ? 'border-accent bg-accent text-on-accent' : 'border-line bg-panel text-muted'}"
                 aria-pressed={toAll}
                 disabled={!data.auth.logged_in}
                 onclick={() => setTone(toneOn, allOutputs)}
@@ -212,7 +215,7 @@
               {#each allOutputs as n}
                 {@const on = toneChannels.includes(n)}
                 <button
-                  class="h-7 w-9 rounded border font-mono text-xs tabular-nums disabled:cursor-not-allowed disabled:opacity-60 {on ? 'border-accent text-accent' : 'border-line bg-well text-muted'} {on && !toAll ? 'bg-accent/10' : ''}"
+                  class="h-7 w-9 rounded border font-mono text-xs tabular-nums disabled:cursor-not-allowed disabled:opacity-60 {on ? 'border-accent bg-accent text-on-accent' : 'border-line bg-panel text-muted'}"
                   aria-pressed={on}
                   aria-label="{t.output} {audio.tx[n - 1].name}"
                   disabled={!data.auth.logged_in}
@@ -220,7 +223,8 @@
                 >{audio.tx[n - 1].name}</button>
               {/each}
             </div>
-            <p class="mt-3 mb-0 text-sm text-muted">{t.oscillatorHint.replace('{hz}', fixed(audio.tone.hz, 0)).replace('{db}', fixed(audio.tone.dbfs, 0))}</p>
+            <p class="mt-2 mb-0 text-sm"><span class="text-muted">{t.toneOn}</span> <b class={toneOn ? 'text-accent' : ''}>{toneWhere}</b></p>
+            <p class="mt-2 mb-0 text-sm text-muted">{t.oscillatorHint.replace('{hz}', fixed(audio.tone.hz, 0)).replace('{db}', fixed(audio.tone.dbfs, 0))}</p>
           </section>
 
           <section class="card">
