@@ -73,10 +73,12 @@ fn client_and_server() {
 							.collect::<BTreeSet<_>>()
 					);
 
+					// Searchfire puts the instance name in the answers, Searchlight put it in the additionals.
 					let is_test_responder = responder
 						.last_response
-						.additionals()
+						.answers()
 						.iter()
+						.chain(responder.last_response.additionals())
 						.any(|answer| answer.name().to_string() == "searchlighttest._searchlight-test._udp.local.");
 
 					if is_test_responder {

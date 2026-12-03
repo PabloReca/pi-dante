@@ -7,7 +7,7 @@
 //! # Example
 //!
 //! ```rust, no_run
-//! use searchlight::{
+//! use searchfire::{
 //!     broadcast::{BroadcasterBuilder, ServiceBuilder},
 //!     discovery::{DiscoveryBuilder, DiscoveryEvent},
 //!     net::IpVersion,
