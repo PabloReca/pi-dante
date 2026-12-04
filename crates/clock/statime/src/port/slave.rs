@@ -564,7 +564,7 @@ impl<A, C: Clock, F: Filter, R, S> Port<'_, Running, A, R, C, F, S> {
                 responder_identity,
             };
 
-            log::info!("Measurement: {:?}", result);
+            log::debug!("Measurement: {:?}", result);
 
             if matches!(self.port_state, PortState::Faulty) {
                 log::info!("Recovered port");
@@ -612,7 +612,7 @@ impl<A, C: Clock, F: Filter, R, S> Port<'_, Running, A, R, C, F, S> {
                     return None;
                 }
 
-                log::info!("Measurement: {:?}", result);
+                log::debug!("Measurement: {:?}", result);
 
                 Some(result)
             }

@@ -8,7 +8,6 @@ pub use actions::{
     ForwardedTLV, ForwardedTLVProvider, NoForwardedTLVs, PortAction, PortActionIterator,
     TimestampContext,
 };
-use log::warn;
 pub use measurement::Measurement;
 use rand::Rng;
 use state::PortState;
@@ -541,8 +540,9 @@ impl<'a, A: AcceptableMasterList, C: Clock, F: Filter, R: Rng, S: PtpInstanceSta
                         actions1.concat(actions2)
                     }
                     MessageBodyV1::DelayReq(_delay_request) => {
-                        // TODO
-                        warn!("got DelayReq, master operation not implemented yet for PTPv1");
+                        // Other followers' requests reach every device; pi-dante answers them
+                        // with its own leader (crates/clock/leader), not here.
+                        log::trace!("got DelayReq, master operation not implemented yet for PTPv1");
                         //self.handle_delay_req(message.header, delay_request, timestamp)
                         actions![]
                     }
@@ -859,6 +859,51 @@ mod tests {
 
         let (port, _) = port.end_bmca();
         port
+    }
+
+    /// Warnings and errors logged by the code under test, from any thread.
+    static WARNINGS: std::sync::Mutex<std::vec::Vec<std::string::String>> =
+        std::sync::Mutex::new(std::vec::Vec::new());
+    struct Capture;
+    impl log::Log for Capture {
+        fn enabled(&self, m: &log::Metadata) -> bool {
+            m.level() <= log::Level::Warn
+        }
+        fn log(&self, r: &log::Record) {
+            if self.enabled(r.metadata()) {
+                use std::string::ToString;
+                WARNINGS.lock().unwrap().push(r.args().to_string());
+            }
+        }
+        fn flush(&self) {}
+    }
+
+    #[test]
+    fn delay_requests_from_other_followers_are_not_warnings() {
+        let _ = log::set_logger(&Capture);
+        log::set_max_level(log::LevelFilter::Warn);
+        let state = setup_test_state();
+        state.borrow_mut().parent_ds.grandmaster_v1 = Some(Default::default());
+        let other = PortIdentity {
+            clock_identity: crate::datastructures::common::ClockIdentity([1, 2, 3, 4, 5, 6, 0, 0]),
+            port_number: 1,
+        };
+        let request =
+            crate::datastructures::messages_v1::Message::delay_req(&state.borrow(), other, 7);
+        let mut buffer = [0u8; 200];
+        let len = request.serialize(&mut buffer).unwrap();
+
+        let mut port = setup_test_port(&state);
+        port.config.protocol_version = ProtocolVersion::PTPv1;
+        let _ = port
+            .handle_event_receive(&buffer[..len], Time::from_micros(100))
+            .count();
+
+        let warnings = WARNINGS.lock().unwrap();
+        assert!(
+            !warnings.iter().any(|w| w.contains("DelayReq")),
+            "{warnings:?}"
+        );
     }
 
     pub(super) fn setup_test_port_custom_identity(
