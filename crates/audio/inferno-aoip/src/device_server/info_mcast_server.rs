@@ -1,4 +1,5 @@
 use super::channels_subscriber::ChannelsSubscriber;
+use super::clock_status::{clock_stats, ClockRole};
 use crate::byte_utils::*;
 use crate::common::*;
 use crate::media_clock::MediaClock;
@@ -39,6 +40,7 @@ struct Multicaster<'s> {
   clock: Arc<RwLock<MediaClock>>,
   channels_subscriber: Option<Arc<ChannelsSubscriber>>,
   get_peaks: PeaksCallback,
+  clock_role: Arc<RwLock<Option<ClockRole>>>,
   had_clock: bool,
 }
 
@@ -48,6 +50,7 @@ impl<'s> Multicaster<'s> {
     server: UdpSocketWrapper,
     clock: Arc<RwLock<MediaClock>>,
     get_peaks: PeaksCallback,
+    clock_role: Arc<RwLock<Option<ClockRole>>>,
   ) -> Multicaster<'s> {
     let patch_version = env!("CARGO_PKG_VERSION_PATCH").parse::<u16>().unwrap();
     let mut r = Multicaster {
@@ -73,6 +76,7 @@ impl<'s> Multicaster<'s> {
       clock,
       channels_subscriber: None,
       get_peaks,
+      clock_role,
       had_clock: false,
     };
     write_str_to_buffer(&mut r.vendor, 0, 8, &self_info.vendor_string);
@@ -298,53 +302,19 @@ impl<'s> Multicaster<'s> {
   }
 
   async fn send_clock_stats(&mut self) {
-    let freq_offset = if let Some(f) = self.get_freq_offset_ppb() {
-      f
-    } else {
+    let Some(role) = *self.clock_role.read().unwrap() else {
       return;
     };
-    let required_prefix = format!("clock-stats.{}0000", hex::encode(self.self_info.mac_address.octets()));
-    let mut master_clock = None;
-    if let Ok(readdir) = std::fs::read_dir("/tmp") {
-      for entry in readdir {
-        if let Ok(entry) = entry {
-          if entry.file_name().to_string_lossy().starts_with(&required_prefix) {
-            if let Ok(content) = std::fs::read_to_string(entry.path()) {
-              let content = content.trim_ascii();
-              if content.len() >= 12 {
-                if let Ok(master_id) = hex::decode(&content[0..16]) {
-                  master_clock = Some(master_id);
-                  break;
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-    if let Some(mc) = master_clock {
-      assert_eq!(mc.len(), 8);
-      let mut bytes = ByteBuffer::new();
-      bytes.set_endian(bytebuffer::Endian::BigEndian);
-      bytes.write_bytes(&[
-        0x00, 0x03, 0x00, 0x03, /* 0x01 = PLL not locked */
-        0x00, 0x00, 0x00, 0x9f, /* was 0xff */
-      ]);
-      bytes.write_i32(freq_offset);
-      bytes.write_bytes(&self.self_info.mac_address.octets());
-      bytes.write_u16(0);
-      bytes.write_bytes(&mc);
-      bytes.write_bytes(&mc);
-      bytes.write_bytes(&[0u8; 76]);
-      self
-        .send(
-          self.device_info_destination,
-          0xffff,
-          [0x07, 0x2a, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00],
-          bytes.as_bytes(),
-        )
-        .await;
-    }
+    let freq_offset = self.get_freq_offset_ppb().unwrap_or(0);
+    let bytes = clock_stats(self.self_info.mac_address.octets(), freq_offset, role);
+    self
+      .send(
+        self.device_info_destination,
+        0xffff,
+        [0x07, 0x2a, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00],
+        &bytes,
+      )
+      .await;
   }
 
   async fn send_network_info(&mut self) {
@@ -380,12 +350,13 @@ pub async fn run_server(
   clock: Arc<RwLock<MediaClock>>,
   mut channels_sub_rx: watch::Receiver<Option<Arc<ChannelsSubscriber>>>,
   get_peaks: PeaksCallback,
+  clock_role: Arc<RwLock<Option<ClockRole>>>,
   shutdown: BroadcastReceiver<()>,
 ) {
   let server =
     UdpSocketWrapper::new(Some(self_info.ip_address), self_info.info_request_port, shutdown).await;
   let mut recv_buff = crate::net_utils::ReceiveBuffer::new();
-  let mut mcaster = Multicaster::new(self_info.as_ref(), server, clock, get_peaks);
+  let mut mcaster = Multicaster::new(self_info.as_ref(), server, clock, get_peaks, clock_role);
   mcaster.send_board_info().await;
   mcaster.send_product_info().await;
   let mut heartbeat_interval = interval(Duration::from_secs(1));

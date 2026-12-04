@@ -30,6 +30,7 @@ pub(crate) mod info_mcast_server;
 pub(crate) mod mdns_server;
 
 pub(crate) mod channels_subscriber;
+pub mod clock_status;
 pub(crate) mod flows_rx;
 pub(crate) mod flows_tx;
 mod peaks;
@@ -73,6 +74,7 @@ pub struct DeviceServer {
   tx_multicasts_by_channel: Arc<RwLock<BTreeMap<usize, PointerToMulticast>>>,
   rx_peaks_supplier: Arc<RwLock<Box<dyn Fn() -> Vec<u8> + Send + Sync>>>,
   tx_peaks_supplier: Arc<RwLock<Box<dyn Fn() -> Vec<u8> + Send + Sync>>>,
+  clock_role: Arc<RwLock<Option<clock_status::ClockRole>>>,
   shutdown_todo: Pin<Box<dyn Future<Output = ()> + Send>>,
   tx_shutdown_todo: Option<Pin<Box<dyn Future<Output = ()> + Send>>>,
   rx_shutdown_todo: Option<Pin<Box<dyn Future<Output = ()> + Send>>>,
@@ -113,6 +115,7 @@ impl DeviceServer {
       Arc::new(RwLock::new(Box::new(|| -> Vec<u8> { vec![] })));
     let tx_peaks_supplier: Arc<RwLock<Box<dyn Fn() -> Vec<u8> + Send + Sync>>> =
       Arc::new(RwLock::new(Box::new(|| -> Vec<u8> { vec![] })));
+    let clock_role: Arc<RwLock<Option<clock_status::ClockRole>>> = Default::default();
     let txps = tx_peaks_supplier.clone();
     let rxps = rx_peaks_supplier.clone();
     let flows_tx: Arc<Mutex<Option<FlowsTransmitter>>> = Default::default();
@@ -135,6 +138,7 @@ impl DeviceServer {
         shared_media_clock.clone(),
         channels_sub_rx,
         Box::new(move || ((rxps.read().unwrap())(), (txps.read().unwrap())())),
+        clock_role.clone(),
         shdn_recv3,
       )),
     ]);
@@ -169,12 +173,19 @@ impl DeviceServer {
       tx_multicasts_by_channel,
       rx_peaks_supplier,
       tx_peaks_supplier,
+      clock_role,
       //tasks,
       //tx_inputs,
       shutdown_todo,
       rx_shutdown_todo: None,
       tx_shutdown_todo: None,
     }
+  }
+
+  /// What Dante Controller is told about this device's part in the network clock. While it is
+  /// `None`, clock status requests get no answer.
+  pub fn clock_role(&self) -> Arc<RwLock<Option<clock_status::ClockRole>>> {
+    self.clock_role.clone()
   }
 
   pub async fn receive_with_callback(&mut self, samples_callback: SamplesCallback) {

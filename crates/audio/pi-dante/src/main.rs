@@ -573,6 +573,15 @@ async fn run(config: Config, record: Option<PathBuf>) {
         server.subscribe(s.rx - 1, &s.channel, &s.device).await;
     }
 
+    let clock_role = server.clock_role();
+    tokio::spawn(async move {
+        loop {
+            let doc = pi_dante_control::read_clock(Path::new(pi_dante_control::CLOCK_SOCKET)).await.ok();
+            *clock_role.write().unwrap_or_else(PoisonError::into_inner) = doc.as_ref().and_then(clock::role);
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    });
+
     let table = Arc::new(Mutex::new(discovery::Table::default()));
     let discovery = discovery::start(server.self_info.ip_address, table.clone());
     if let Err(e) = &discovery {
