@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.1
+
+- Web: levels below -60 dBFS (a WING sends about -100 dBFS of noise on unused inputs) broke the page, which stopped updating; the channel counts next to Apply stayed empty.
+- Releases are normal releases, no longer pre-releases.
+
 ## 0.6.0
 
 - USB sound card with up to 64 channels each way (was 27): pi-dante's kernel module takes a channel count and sends more than 1024 bytes per microframe in 2 or 3 transactions. It now also builds `u_audio`; while it is installed the stock UAC1 gadget does not load.
