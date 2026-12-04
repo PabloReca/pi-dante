@@ -1,3 +1,5 @@
+<img src="crates/web/ui/public/icon.svg" alt="" width="96" align="right">
+
 # pi-dante
 
 Turn a Raspberry Pi 5 into a USB audio interface for audio-over-IP networks, compatible with part of the Dante protocol.
