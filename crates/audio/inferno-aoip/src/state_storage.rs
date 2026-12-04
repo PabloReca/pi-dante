@@ -18,9 +18,12 @@ pub struct StateStorage {
 
 impl StateStorage {
   pub fn new(self_info: &DeviceInfo) -> Self {
-    let dir = AppDirs::new(Some("inferno_aoip"), false).unwrap().state_dir.to_str().unwrap().to_owned()
-      + MAIN_SEPARATOR_STR
-      + &hex::encode(self_info.factory_device_id);
+    let base = AppDirs::new(Some("inferno_aoip"), false).unwrap().state_dir;
+    let id = hex::encode(self_info.factory_device_id);
+    let legacy =
+      crate::device_server::settings::legacy_device_id(self_info.ip_address, self_info.process_id);
+    adopt_legacy_dir(&base, &hex::encode(legacy), &id);
+    let dir = base.to_str().unwrap().to_owned() + MAIN_SEPARATOR_STR + &id;
     create_dir_all(&dir).log_and_forget();
     info!("using state directory: {dir}");
     Self { path_prefix: dir + MAIN_SEPARATOR_STR }
@@ -45,9 +48,38 @@ impl StateStorage {
   }
 }
 
+/// Moves `base/legacy` to `base/new` if only the first exists (state saved under an older id).
+fn adopt_legacy_dir(base: &std::path::Path, legacy: &str, new: &str) {
+  let (from, to) = (base.join(legacy), base.join(new));
+  if legacy != new && from.is_dir() && !to.exists() {
+    match std::fs::rename(&from, &to) {
+      Ok(()) => info!("moved saved state from {} to {}", from.display(), to.display()),
+      Err(e) => warn!("cannot move saved state from {}: {e}", from.display()),
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn state_saved_under_the_old_id_is_kept() {
+    let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let base = std::env::temp_dir().join(format!("inferno_aoip_adopt_{ts}"));
+    std::fs::create_dir_all(base.join("old")).unwrap();
+    std::fs::write(base.join("old/channels.toml"), "x").unwrap();
+    adopt_legacy_dir(&base, "old", "new");
+    assert_eq!(std::fs::read_to_string(base.join("new/channels.toml")).unwrap(), "x");
+    assert!(!base.join("old").exists());
+
+    // Never over state already saved under the new id.
+    std::fs::create_dir_all(base.join("old")).unwrap();
+    std::fs::write(base.join("old/channels.toml"), "y").unwrap();
+    adopt_legacy_dir(&base, "old", "new");
+    assert_eq!(std::fs::read_to_string(base.join("new/channels.toml")).unwrap(), "x");
+    std::fs::remove_dir_all(base).unwrap();
+  }
   use std::time::{SystemTime, UNIX_EPOCH};
 
   fn temp_state_storage() -> StateStorage {

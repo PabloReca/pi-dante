@@ -8,7 +8,7 @@ use std::{
 
 use netdev::mac::MacAddr;
 
-use crate::device_info::{Channel, DeviceInfo};
+use crate::device_info::{Channel, DeviceId, DeviceInfo};
 use crate::protocol::flows_control::PORT as FLOWS_CONTROL_PORT;
 use crate::protocol::mcast::INFO_REQUEST_PORT;
 use crate::protocol::proto_arc::PORT as ARC_PORT;
@@ -57,17 +57,6 @@ fn create_self_info(
 
   let process_id: u16 =
     settings.get("PROCESS_ID").map(|s| s.parse().expect("PROCESS_ID must be u16")).unwrap_or(0);
-
-  let mut devid = [0u8; 8];
-  settings
-    .get("DEVICE_ID")
-    .map(|idstr| {
-      hex::decode_to_slice(idstr, &mut devid).expect("invalid DEVICE_ID, should contain hex data");
-    })
-    .unwrap_or_else(|| {
-      devid[2..6].copy_from_slice(&my_ipv4.octets());
-      devid[6..8].copy_from_slice(&process_id.to_be_bytes());
-    });
 
   // TODO make hostname and sample rate configurable from DC
   let friendly_hostname = settings
@@ -121,6 +110,8 @@ fn create_self_info(
       break;
     }
   }
+
+  let devid = device_id(settings.get("DEVICE_ID"), mac_address.octets(), my_ipv4, process_id);
 
   let latency_ns = settings
     .get("RX_LATENCY_NS")
@@ -263,9 +254,43 @@ fn wait_for_address(mut lookup: impl FnMut() -> Option<Ipv4Addr>, mut pause: imp
   }
 }
 
+/// Dante device id: the DEVICE_ID setting, else the MAC as EUI-64 like real devices, else (several
+/// instances on one host, or no MAC) the IP address and process id.
+fn device_id(setting: Option<&String>, mac: [u8; 6], ip: Ipv4Addr, process_id: u16) -> DeviceId {
+  let mut devid = [0u8; 8];
+  if let Some(idstr) = setting {
+    hex::decode_to_slice(idstr, &mut devid).expect("invalid DEVICE_ID, should contain hex data");
+  } else if process_id == 0 && mac != [0; 6] {
+    devid = [mac[0], mac[1], mac[2], 0xff, 0xfe, mac[3], mac[4], mac[5]];
+  } else {
+    devid = legacy_device_id(ip, process_id);
+  }
+  devid
+}
+
+/// The id Inferno used before 0.6 (IP address and process id); its saved state is moved over.
+pub(crate) fn legacy_device_id(ip: Ipv4Addr, process_id: u16) -> DeviceId {
+  let mut devid = [0u8; 8];
+  devid[2..6].copy_from_slice(&ip.octets());
+  devid[6..8].copy_from_slice(&process_id.to_be_bytes());
+  devid
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn device_id_from_the_mac_like_real_devices() {
+    let mac = [0x88, 0xa2, 0x9e, 0xa2, 0x95, 0x6b];
+    let ip = Ipv4Addr::new(192, 168, 10, 105);
+    assert_eq!(hex::encode(device_id(None, mac, ip, 0)), "88a29efffea2956b");
+    // Several instances on one host (tests) keep the IP and process id.
+    assert_eq!(hex::encode(device_id(None, mac, ip, 3)), "0000c0a80a690003");
+    assert_eq!(hex::encode(device_id(None, [0; 6], ip, 0)), "0000c0a80a690000");
+    let set = "0011223344556677".to_string();
+    assert_eq!(hex::encode(device_id(Some(&set), mac, ip, 0)), "0011223344556677");
+  }
 
   #[test]
   fn waits_for_the_interface_to_get_an_address() {
