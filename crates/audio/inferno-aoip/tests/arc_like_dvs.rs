@@ -59,7 +59,7 @@ async fn channel_queries_match_dante_virtual_soundcard() {
     ("NAME", "arc-test"),
     ("PROCESS_ID", "3"),
     ("ALT_PORT", "9300"),
-    ("RX_CHANNELS", "2"),
+    ("RX_CHANNELS", "20"),
     ("TX_CHANNELS", "2"),
     ("SAMPLE_RATE", "48000"),
     ("CLOCK_PATH", CLOCK_PATH),
@@ -68,9 +68,10 @@ async fn channel_queries_match_dante_virtual_soundcard() {
     config.insert(k.to_string(), v.to_string());
   }
   let mut settings = Settings::new("arc-test", "arc-test", Some(Ipv4Addr::LOCALHOST), &config);
-  settings.make_rx_channels(2);
+  settings.make_rx_channels(20);
   settings.make_tx_channels(2);
-  let server = DeviceServer::start(settings).await;
+  let mut server = DeviceServer::start(settings).await;
+  let _receiver = server.receive_realtime().await;
   tokio::time::sleep(Duration::from_millis(500)).await;
 
   let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
@@ -94,6 +95,11 @@ async fn channel_queries_match_dante_virtual_soundcard() {
   // (captured on 2026-12-04); without one, Dante Controller asks again and again.
   let answer = query(&socket, 0x2204, &[0, 0, 0, 1, 0, 1, 0, 0]);
   assert_eq!(hex(&answer[6..]), "2204000104000000000000000000", "{}", hex(&answer));
+
+  // Receive channels come 16 to a page, as on Dante devices: network-audio-controller rejects
+  // pages that announce more.
+  let rx = query(&socket, 0x3000, &first_page);
+  assert_eq!(rx[10], 16, "page size in {}", hex(&rx));
 
   server.shutdown().await;
   running.store(false, Ordering::Relaxed);
