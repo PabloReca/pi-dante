@@ -103,38 +103,7 @@ impl<'s> Multicaster<'s> {
   }
 
   async fn send_board_info(&mut self) {
-    let mut content = [0u8; 200];
-    // Firmware version:
-    content[0..4].copy_from_slice(&[4, 1, 0, 6]);
-    content[0x23] = 2;
-    // Hardware version:
-    content[4..8].copy_from_slice(&[4, 1, 0, 3]);
-    content[0x27] = 1;
-    // Boot version:
-    content[0x28..0x2c].copy_from_slice(&[1, 0, 0, 0]);
-
-    // flags of supported features:
-    // 0x14: AES67, Device Lock
-    //       0x01 - ??? (was 1, od 0xd)
-    //       0x04 - supports AES67
-    //       0x08 - is lockable
-    // 0x15: ??? (was 0x50)
-    // 0x16:
-    //       0x10 - has Manufacturer name
-    //       0x40 - Network is configurable (supports static addressing)
-    // 0x17: Identify device, Sample rate & encoding configuration, Reboot, Factory reset (was 0xdb)
-    content[0x14] = 0;
-    content[0x15] = 0;
-    content[0x16] = 0x10;
-    content[0x17] = 0;
-
-    content[0xbb] = 0x1f; // if 0, device is flooded with info multicast requests around 1 per second
-                          /* content[0xbf] = 5;
-                          content[0xc3] = 3;
-                          content[0xc7] = 3; */
-    write_str_to_buffer(&mut content, 12, 8, &self.self_info.board_name);
-    write_str_to_buffer(&mut content, 0x38, 16, &self.self_info.board_name);
-
+    let content = board_info(&self.self_info.board_name);
     self.send(self.device_info_destination, 0xffff, [0x07, 0x2a, 0x00, 0x60, 0, 0, 0, 0], &content).await;
   }
 
@@ -341,6 +310,60 @@ impl<'s> Multicaster<'s> {
         bytes.as_bytes(),
       )
       .await;
+  }
+}
+
+/// Reply to the versions query (0x0061): versions, board name and capability flags.
+fn board_info(board_name: &str) -> [u8; 200] {
+  let mut content = [0u8; 200];
+  // Firmware version:
+  content[0..4].copy_from_slice(&[4, 1, 0, 6]);
+  content[0x23] = 2;
+  // Hardware version:
+  content[4..8].copy_from_slice(&[4, 1, 0, 3]);
+  content[0x27] = 1;
+  // Boot version:
+  content[0x28..0x2c].copy_from_slice(&[1, 0, 0, 0]);
+
+  // flags of supported features:
+  // 0x14: AES67, Device Lock
+  //       0x01 - ??? (was 1, od 0xd)
+  //       0x04 - supports AES67
+  //       0x08 - is lockable
+  // 0x15: ??? (was 0x50)
+  // 0x16:
+  //       0x10 - has Manufacturer name
+  //       0x40 - Network is configurable (supports static addressing)
+  // 0x17: Identify device, Sample rate & encoding configuration, Reboot, Factory reset (was 0xdb)
+  //       0x80 - has no external word clock (Dante Controller's CAPABILITY_HAS_NO_EXT_WORD_CLOCK;
+  //              set by Dante Ultimo devices and DVS, clear on the WING)
+  content[0x14] = 0;
+  content[0x15] = 0;
+  content[0x16] = 0x10;
+  content[0x17] = 0x80;
+
+  content[0xbb] = 0x1f; // if 0, device is flooded with info multicast requests around 1 per second
+                        /* content[0xbf] = 5;
+                        content[0xc3] = 3;
+                        content[0xc7] = 3; */
+  write_str_to_buffer(&mut content, 12, 8, &board_name);
+  write_str_to_buffer(&mut content, 0x38, 16, &board_name);
+
+  content
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn no_external_word_clock() {
+    let b = board_info("Inferno-AoIP");
+    let capabilities = u32::from_be_bytes([b[0x14], b[0x15], b[0x16], b[0x17]]);
+    // Dante Controller's CAPABILITY_HAS_NO_EXT_WORD_CLOCK (bit 7): without it Dante Controller
+    // offers "Enable Sync To External", which pi-dante cannot do.
+    assert_ne!(capabilities & 0x80, 0, "{capabilities:#010x}");
+    assert_ne!(capabilities & 0x1000, 0, "manufacturer versions kept: {capabilities:#010x}");
   }
 }
 
