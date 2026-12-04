@@ -22,19 +22,30 @@ fn create_self_info(
 ) -> DeviceInfo {
   // TODO: change expect to non-fatal errors, with current approach an app using ALSA plugin may be crashed for a bening reason
 
-  let interfaces = netdev::get_interfaces();
   let my_ipv4 = my_ip
     .or_else(|| {
       settings.get("BIND_IP").map(|ipstr| {
         ipstr.parse().unwrap_or_else(|_| {
-          interfaces
-            .iter()
-            .find(|iface| &iface.name == ipstr)
-            .expect("invalid setting BIND_IP, must contain IP address or network interface name")
-            .ipv4
-            .get(0)
-            .expect("interface specified in BIND_IP has no IPv4 addresses")
-            .addr()
+          // At boot the interface may not have its address yet.
+          let mut told = false;
+          wait_for_address(
+            || {
+              netdev::get_interfaces()
+                .iter()
+                .find(|iface| &iface.name == ipstr)
+                .expect("invalid setting BIND_IP, must contain IP address or network interface name")
+                .ipv4
+                .first()
+                .map(|n| n.addr())
+            },
+            || {
+              if !told {
+                log::warn!("waiting for an IPv4 address on {ipstr}");
+                told = true;
+              }
+              std::thread::sleep(std::time::Duration::from_secs(1));
+            },
+          )
         })
       })
     })
@@ -42,6 +53,7 @@ fn create_self_info(
       IpAddr::V4(a) => a,
       other => panic!("got local IP which is not IPv4: {other:?}"),
     });
+  let interfaces = netdev::get_interfaces();
 
   let process_id: u16 =
     settings.get("PROCESS_ID").map(|s| s.parse().expect("PROCESS_ID must be u16")).unwrap_or(0);
@@ -241,9 +253,28 @@ fn sysfs_link_speed(net: &std::path::Path, name: &str) -> Option<u64> {
   std::fs::read_to_string(net.join(name).join("speed")).ok()?.trim().parse().ok()
 }
 
+/// Calls `lookup` until it gives an address, calling `pause` in between.
+fn wait_for_address(mut lookup: impl FnMut() -> Option<Ipv4Addr>, mut pause: impl FnMut()) -> Ipv4Addr {
+  loop {
+    if let Some(ip) = lookup() {
+      return ip;
+    }
+    pause();
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn waits_for_the_interface_to_get_an_address() {
+    let mut answers = vec![Some(Ipv4Addr::new(192, 168, 10, 105)), None, None];
+    let mut pauses = 0;
+    let ip = wait_for_address(|| answers.pop().unwrap(), || pauses += 1);
+    assert_eq!(ip, Ipv4Addr::new(192, 168, 10, 105));
+    assert_eq!(pauses, 2);
+  }
 
   #[test]
   fn link_speed_from_sysfs() {
