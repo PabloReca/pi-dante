@@ -1,10 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
 - USB sound card with up to 64 channels each way (was 27): pi-dante's kernel module takes a channel count and sends more than 1024 bytes per microframe in 2 or 3 transactions. It now also builds `u_audio`; while it is installed the stock UAC1 gadget does not load.
 - The kernel wrote `bInterval` 0, which computers refuse, when the audio did not fit one transaction per microframe.
 - The USB sound card has no mute or volume controls: they did not fit 64 channels, and pi-dante never applied them.
+- Dante Controller shows the Pi's clock role ("Follower", "Leader") instead of N/A, and no longer offers "Enable Sync To External", which the Pi cannot do.
+- Dante device id from the MAC address, like Dante hardware (it came from the IP address); saved subscriptions are moved over.
+- Answers Dante Controller 4.18's 0x2204 query, and reports the real link speed (it said 0).
+- network-audio-controller (netaudio) can list and route pi-dante: receive channels 16 to a page, and the transmit names page padded like Dante Virtual Soundcard.
+- At boot the audio waits for the network address instead of crashing once.
+- The clock log no longer writes a line for every measurement and every other device's DelayReq.
+- Tested with a Behringer WING and Klark Teknik DN30R, and with Windows 11 over USB (WASAPI for 30 minutes, ASIO4ALL), 64x64.
 
 ## 0.5.0
 
