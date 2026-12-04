@@ -92,6 +92,9 @@ fn create_self_info(
       speed =
         [iface.transmit_speed.unwrap_or(0), iface.receive_speed.unwrap_or(0)].iter().max().unwrap_or(&0)
           / 1_000_000;
+      if speed == 0 {
+        speed = sysfs_link_speed(std::path::Path::new("/sys/class/net"), &iface.name).unwrap_or(0);
+      }
       if let Some(gws) = iface.gateway {
         for gw in gws.ipv4 {
           if (gw.to_bits() & netmask.to_bits()) == (my_ipv4.to_bits() & netmask.to_bits()) {
@@ -229,5 +232,29 @@ impl Settings {
         friendly_name: Arc::new(RwLock::new(format!("{id:02}"))),
       })
       .collect();
+  }
+}
+
+/// Link speed in Mbit/s from `<net>/<name>/speed` (sysfs), for when netdev does not know it.
+/// The kernel writes -1 there while the link is down.
+fn sysfs_link_speed(net: &std::path::Path, name: &str) -> Option<u64> {
+  std::fs::read_to_string(net.join(name).join("speed")).ok()?.trim().parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn link_speed_from_sysfs() {
+    let dir = std::env::temp_dir().join(format!("inferno-speed-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("eth0")).unwrap();
+    std::fs::create_dir_all(dir.join("eth1")).unwrap();
+    std::fs::write(dir.join("eth0/speed"), "1000\n").unwrap();
+    std::fs::write(dir.join("eth1/speed"), "-1\n").unwrap();
+    assert_eq!(sysfs_link_speed(&dir, "eth0"), Some(1000));
+    assert_eq!(sysfs_link_speed(&dir, "eth1"), None);
+    assert_eq!(sysfs_link_speed(&dir, "wlan0"), None);
+    std::fs::remove_dir_all(dir).unwrap();
   }
 }
