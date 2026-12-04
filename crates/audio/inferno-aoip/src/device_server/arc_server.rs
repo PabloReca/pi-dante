@@ -196,10 +196,11 @@ pub async fn run_server(
         get_transmit_channels_friendly_names::OPCODE => {
           // Dante Transmitters user-specified names:
           let mut wrote = false;
-          paginate_respond(
+          let space: u8 = self_info.tx_channels.len().min(32).try_into().unwrap();
+          let (code, mut bytes) = paginate_make_response(
             &mut conn,
             request.content(),
-            self_info.tx_channels.len().min(32).try_into().unwrap(),
+            space,
             self_info.tx_channels.iter().enumerate(),
             |(channel_index, ch), bytes| {
               // Like Dante devices: only renamed channels are listed
@@ -218,8 +219,12 @@ pub async fn run_server(
                 friendly_name_offset: write_0term_str_to_bytebuffer(bytes, &name),
               })
             },
-          )
-          .await;
+          );
+          if !wrote && bytes.len() >= 2 && bytes[1] == 0 {
+            // No renamed channel: DVS pads the page with 8 zero bytes per channel.
+            bytes.resize(2 + 8 * usize::from(space), 0);
+          }
+          conn.respond_with_code(code, &bytes).await;
         }
 
         rename_tx_channels::OPCODE => {
