@@ -777,15 +777,20 @@ mod tests {
         };
         let mut safe = SafeClock::new(tolerance, 205 * NS_IN_MS);
 
+        // Sleeps overshoot (about 4 ms in a virtual machine), so compare with the time that
+        // really passed rather than with the time asked for.
+        let ns = |d: Duration| d.as_nanos() as i64;
+        let t1 = std::time::Instant::now();
         let ts1 = safe.now(&overlay);
         assert!(!ts1.estimated);
 
         std::thread::sleep(Duration::from_millis(200));
 
+        let t2 = std::time::Instant::now();
         let ts2 = safe.now(&overlay);
         assert!(!ts2.estimated);
         let diff = ts2.nanos.wrapping_sub(ts1.nanos);
-        assert!((diff - 200_000_000).abs() < epsilon_ns);
+        assert!((diff - ns(t2 - t1)).abs() < epsilon_ns);
 
         overlay.shift += 20_000_000;
         let ts3 = safe.now(&overlay);
@@ -795,16 +800,17 @@ mod tests {
         std::thread::sleep(Duration::from_millis(150));
 
         overlay.shift -= 21_000_000;
+        let t4 = std::time::Instant::now();
         let ts4 = safe.now(&overlay);
         assert!(!ts4.estimated);
         let diff = ts4.nanos.wrapping_sub(ts2.nanos);
-        assert!((diff - 149_000_000).abs() < epsilon_ns);
+        assert!((diff - (ns(t4 - t2) - NS_IN_MS)).abs() < epsilon_ns);
 
         overlay.shift += 21_000_000;
         let ts5 = safe.now(&overlay);
         assert!(ts5.estimated);
         let diff = ts5.nanos.wrapping_sub(ts2.nanos);
-        assert!((diff - 149_000_000).abs() < epsilon_ns);
+        assert!((diff - (ns(t4 - t2) - NS_IN_MS)).abs() < epsilon_ns);
 
         // exceed the timeout, now result must not be estimated:
         std::thread::sleep(Duration::from_millis(215));
