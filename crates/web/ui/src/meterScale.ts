@@ -21,7 +21,8 @@ const ZONES = [
   { from: -3, color: '#ec2f2f' },
 ]
 
-export const zoneColor = (db: number) => [...ZONES].reverse().find((z) => db >= z.from)!.color
+/** Colour of a level; levels below the floor (noise at -100 dBFS, say) take the lowest zone's. */
+export const zoneColor = (db: number) => ([...ZONES].reverse().find((z) => db >= z.from) ?? ZONES[0]).color
 
 /** Vertical gradient with hard edges at the zone limits, bottom to top. */
 export const zoneGradient = () =>

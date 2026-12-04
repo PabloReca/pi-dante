@@ -563,3 +563,18 @@ test('the history is asked for every two seconds, not nonstop', async ({ page })
   await page.waitForTimeout(5000)
   expect(calls).toBeLessThan(6)
 })
+
+test('a level below the meter floor does not break the page', async ({ page }) => {
+  // A WING sends -100 dBFS of noise on its unused inputs.
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  await open(page, (s) => {
+    s.audio.rx[0].peak_db = -100
+    s.audio.tx[0].peak_db = -138.5
+  })
+  await expect(page.getByRole('spinbutton', { name: 'Inputs' })).toHaveValue('2')
+  await expect(page.getByRole('spinbutton', { name: 'Outputs' })).toHaveValue('2')
+  await page.getByRole('tab', { name: 'Meters' }).click()
+  await expect(page.getByRole('heading', { name: 'Inputs' })).toBeVisible()
+  expect(errors).toEqual([])
+})
