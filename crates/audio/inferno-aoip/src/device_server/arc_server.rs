@@ -646,6 +646,11 @@ pub async fn run_server(
           ]; */
           conn.respond(&content).await;
         }
+        0x2204 => {
+          // Asked by Dante Controller 4.18 at start-up (content 0000 0001 0001 0000). The WING and
+          // Dante Virtual Soundcard both answer this; meaning unknown.
+          conn.respond(&[0x04, 0, 0, 0, 0, 0, 0, 0, 0, 0]).await;
+        }
         0x3300 => {
           // WTF: this is necessary to avoid 'clock domain mismatch' error in DC
           conn.respond(&[0x38, 0x00, 0x38, 0xfd, 0x38, 0xfe, 0x38, 0xff]).await;

@@ -90,6 +90,11 @@ async fn channel_queries_match_dante_virtual_soundcard() {
   assert_eq!(names[6..10], [0x20, 0x10, 0, 1], "{}", hex(&names));
   assert_eq!(names[11], 0, "renamed entries in {} (DVS: {dvs})", hex(&names));
 
+  // 0x2204, asked by Dante Controller 4.18 at start-up: the WING and DVS give the same answer
+  // (captured on 2026-12-04); without one, Dante Controller asks again and again.
+  let answer = query(&socket, 0x2204, &[0, 0, 0, 1, 0, 1, 0, 0]);
+  assert_eq!(hex(&answer[6..]), "2204000104000000000000000000", "{}", hex(&answer));
+
   server.shutdown().await;
   running.store(false, Ordering::Relaxed);
   clock.join().unwrap();
