@@ -14,7 +14,7 @@ Turn a Raspberry Pi 5 into a USB audio interface for audio-over-IP networks, com
 | PTPv1 clock: leads while no other device does | Leads on a network without a leader and Dante Virtual Soundcard follows it; handing over to a real leader not tested yet |
 | Web UI and API: oscillator on all outputs or one, meters, monitoring charts and logs (last hour) | Tested in a browser and end to end |
 | USB-C to a computer | A Mac (Pi on PoE) and Windows 11 Pro, at 480 Mbit/s |
-| ASIO4ALL (Windows) | **Not tested yet**: it lists the card, but it was left on the computer's built-in audio |
+| ASIO4ALL (Windows) | 64x64 in one ASIO stream for 2 minutes: every channel at its level, no xruns, no cuts (about 48 ms each way with ASIO4ALL's default buffer) |
 
 ## Pending
 
