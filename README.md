@@ -64,11 +64,11 @@ The web interface uses plain HTTP. Use it only on a network you trust.
 
 ### Monitor mode
 
-In the Tools tab, the **Monitor** card plays one channel (mono) or two (left and right) of the inputs or outputs in the browser, after logging in. It is meant for checking audio on a computer connected by cable: about 80 ms behind, 1.2 Mbit/s for one channel and 2.4 for two (24 bits). Chrome, Edge and Firefox; not Safari.
+In the Tools tab, the **Monitor** card plays one channel (mono) or two (left and right) of the inputs or outputs in the browser, after logging in. On a computer connected by cable it is about 60–80 ms behind; 1.2 Mbit/s for one channel and 2.4 for two (24 bits). Chrome, Edge and Firefox; not Safari.
 
 - One listener at a time. If someone is listening, the card says who (browser and address) and since when, and **Take control** moves it to you at once; the other browser is told who took it.
 - Listening never holds up the audio: what the browser or the network cannot take is dropped, and the card warns about the bandwidth.
-- It stops by itself and stays grey until **Try again** when the network is too slow (95% of round trips over 10 ms; on a cable they are under 1 ms) or the delay on pi-dante's side stays over 200 ms for 3 s. The delay of the computer's own output (Bluetooth headphones, for example) is shown but does not count.
+- **Max. latency** (200 ms by default, kept by each browser) is the most delay allowed on pi-dante's side: half the network round trip, the buffer and one block. It stops by itself and stays grey until **Try again** when the network does not fit in it, or the delay stays over it for 3 s. From home through Tailscale (round trips of about 100 ms) set 400 ms or more. The delay of the computer's own output (Bluetooth headphones, for example) is shown but does not count.
 - The audio travels unencrypted, like Dante itself.
 
 ### USB

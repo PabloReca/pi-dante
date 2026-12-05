@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.2
+
+- Monitor: a maximum latency set in the card (100 to 1000 ms, 200 by default), kept by each browser. The network test checks that half the round trip, the buffer and a block fit in it, instead of a fixed 10 ms, so it also works through Tailscale from home with a higher maximum. On a network that varies the buffer starts larger, and it may grow after dropouts up to what the maximum allows.
+- Meters: while the tab is shown they ask only for the levels, ten times a second, without waiting for the previous answer, so they move smoothly also through a slow link (they used to update about twice a second from home).
+
 ## 0.7.1
 
 - Tools comes before Observability in the tabs.
