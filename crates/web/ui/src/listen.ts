@@ -11,7 +11,9 @@ export const NETWORK_MAX_MS = 10
 export const LATENCY_MAX_MS = 200
 const LATENCY_FOR_S = 3
 const PINGS = 50
-const PING_EVERY_MS = 20
+const PING_EVERY_MS = 30
+/** The test waits for the audio to be playing, so the page's own start-up does not count. */
+const TEST_AFTER_AUDIO_MS = 300
 const RATE = 48000
 const BLOCK_S = 480 / RATE
 const START_BUFFER_S = 0.05
@@ -93,6 +95,8 @@ export class Listener {
   private pings = new Map<number, number>()
   private rtts: number[] = []
   private pingId = 0
+  private testStarted = false
+  private testScheduled = false
   private testing = true
   private overSince: number | null = null
   private events: { t: number; lost: number; dropout: number; blocks: number; bytes: number }[] = []
@@ -115,7 +119,8 @@ export class Listener {
     const ws = new WebSocket(`${scheme}://${location.host}/api/monitor?ch=${this.channels.join(',')}`)
     ws.binaryType = 'arraybuffer'
     this.ws = ws
-    ws.onopen = () => this.test()
+    // Without audio (no clock yet, for example) the test still runs, a second after connecting.
+    ws.onopen = () => this.timers.push(window.setTimeout(() => this.test(), 1000))
     ws.onmessage = (e) => (typeof e.data === 'string' ? this.text(e.data) : this.audio(e.data))
     ws.onclose = (e) => this.closed(e.code)
     this.timers.push(window.setInterval(() => this.report(), 250))
@@ -131,6 +136,8 @@ export class Listener {
   }
 
   private test() {
+    if (this.testStarted) return
+    this.testStarted = true
     const send = () => {
       if (this.pingId >= PINGS) return
       this.ping()
@@ -141,7 +148,7 @@ export class Listener {
     this.timers.push(
       window.setTimeout(() => {
         if (this.testing) this.tested()
-      }, 3000),
+      }, PINGS * PING_EVERY_MS + 1500),
     )
   }
 
@@ -234,6 +241,10 @@ export class Listener {
     source.connect(ctx.destination)
     source.start(this.next)
     this.next += out[0].length / RATE
+    if (!this.testScheduled) {
+      this.testScheduled = true
+      this.timers.push(window.setTimeout(() => this.test(), TEST_AFTER_AUDIO_MS))
+    }
   }
 
   private report() {

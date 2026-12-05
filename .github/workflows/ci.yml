@@ -127,7 +127,7 @@ jobs:
         run: sudo env "PATH=$PATH" PLAYWRIGHT_BROWSERS_PATH=$PLAYWRIGHT_BROWSERS_PATH PI_DANTE_BIN=$GITHUB_WORKSPACE/target/release IFACE=$(ip -o -4 route show default | awk '{print $5; exit}') pnpm exec playwright test -c playwright.real.config.ts
       - name: Results and the devices' logs
         if: failure()
-        run: sudo cp -r /tmp/pdreal-* test-results/ && sudo chmod -R a+r test-results
+        run: sudo cp -r /tmp/pdreal-* test-results/ && sudo chown -R "$USER" test-results
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
