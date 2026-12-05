@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { LEVEL, record, recorded } from '../e2e/audio'
+import { LEVEL, notChromiums, record, recorded } from '../e2e/audio'
 
 // The main audio is checked by tools/e2e/monitor_loop.py, without a browser: Chromium in the same
 // machine as the simulated devices disturbs their audio even while it only shows the page (measured
@@ -40,13 +40,7 @@ test('plain HTTP: no secure context, no AudioWorklet, and it still plays', async
   expect(r.L.seconds).toBeGreaterThan(8)
   expect(Math.abs(r.L.peak - LEVEL)).toBeLessThan(0.001)
   if (!reported) {
-    // Chromium in a busy virtual machine skips 128-frame render quanta even with its own
-    // oscillator (measured 2026-12-05: 0, 2 and 1 skips in three 11 s runs, always a multiple of 128
-    // frames apart). Those are tolerated; pi-dante's blocks are 480 frames, so a glitch of its own
-    // would not fall on that grid (except by a 1 in 128 chance).
-    const events = r.L.all.filter((v, i, a) => i === 0 || v - a[i - 1] > 3)
-    console.log('glitch events', events, events.map((v) => (v - events[0]) % 128))
-    expect(events.every((v) => (v - events[0]) % 128 === 0)).toBe(true)
+    expect(notChromiums(r.L.all)).toEqual([])
   }
 })
 

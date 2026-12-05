@@ -61,3 +61,14 @@ export async function recorded(page: Page) {
   )
 }
 
+
+/**
+ * Glitches that are not Chromium's own. Without a real sound card (CI runners, virtual machines)
+ * Chromium skips 128-frame render quanta even with its own oscillator (measured 2026-12-05:
+ * always a multiple of 128 frames apart). pi-dante's blocks are 480 frames, so its own glitches
+ * would not fall on that grid (except by a 1 in 128 chance). Returns the positions off the grid.
+ */
+export function notChromiums(all: number[]) {
+  const events = all.filter((v, i, a) => i === 0 || v - a[i - 1] > 3)
+  return events.filter((v) => (v - events[0]) % 128 !== 0)
+}

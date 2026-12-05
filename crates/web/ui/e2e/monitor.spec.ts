@@ -1,5 +1,5 @@
 import { expect, test, type Page, type WebSocketRoute } from '@playwright/test'
-import { HZ, LEVEL, record, recorded } from './audio'
+import { HZ, LEVEL, notChromiums, record, recorded } from './audio'
 import { open } from './fixtures'
 
 // The Pi's side of /api/monitor, played by the test: audio blocks every 10 ms (997 Hz at
@@ -108,7 +108,7 @@ test('an input in mono: the tone reaches the speakers whole', async ({ page }) =
   expect(r.L.seconds).toBeGreaterThan(6)
   expect(Math.abs(r.L.peak - LEVEL)).toBeLessThan(0.001)
   // Exact, unless the card said audio was lost (the test's server sends late when the machine is busy).
-  if (!lost) expect(r.L.glitches).toBe(0)
+  if (!lost) expect(notChromiums(r.L.all)).toEqual([])
   // Mono plays on both sides.
   expect(r.R.glitches).toBe(r.L.glitches)
   expect(Math.abs(r.R.peak - LEVEL)).toBeLessThan(0.001)
@@ -126,7 +126,7 @@ test('two channels: left and right', async ({ page }) => {
   await card(page).getByRole('button', { name: 'Stop' }).click()
   expect(new URL(p.urls[0]).search).toBe('?ch=rx1,tx2')
   const r = await recorded(page)
-  if (!lost) expect(r.L.glitches).toBe(0)
+  if (!lost) expect(notChromiums(r.L.all)).toEqual([])
   expect(r.L.seconds).toBeGreaterThan(2)
   expect(r.R.peak).toBe(0)
 })
