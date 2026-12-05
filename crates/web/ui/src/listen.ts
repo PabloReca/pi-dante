@@ -18,6 +18,8 @@ const RATE = 48000
 const BLOCK_S = 480 / RATE
 const START_BUFFER_S = 0.05
 const MAX_BUFFER_S = 0.15
+/** After a dropout the buffer grows by 20 ms; every 30 s without one it comes back by 10 ms. */
+const SHRINK_AFTER_S = 30
 /** Fraction of blocks lost (or 2 dropouts) within 5 s before warning about the bandwidth. */
 const WARN_LOST = 0.02
 const WARN_WINDOW_MS = 5000
@@ -89,6 +91,7 @@ export class Listener {
   private target = START_BUFFER_S
   private ahead: number | null = null
   private blocks = 0
+  private steady = 0
   private ratio = 1
   private resampler = new Resampler()
   private lastSeq: number | null = null
@@ -215,8 +218,13 @@ export class Listener {
         dropout = 1
         this.target = Math.min(MAX_BUFFER_S, this.target + 0.02)
       }
+      this.steady = now
       this.next = now + this.target
       this.ahead = this.target
+    }
+    if (this.target > START_BUFFER_S && now - this.steady > SHRINK_AFTER_S) {
+      this.target = Math.max(START_BUFFER_S, this.target - 0.01)
+      this.steady = now
     }
     const ahead = this.next - now
     this.ahead = (this.ahead ?? ahead) * 0.98 + ahead * 0.02
@@ -230,7 +238,7 @@ export class Listener {
     if (skip) return
     // Follow the clock difference slowly, without touching the pitch audibly (0.05 %).
     const error = this.ahead - this.target
-    if (Math.abs(error) > 0.01) this.ratio = 1 + Math.sign(error) * 0.0005
+    if (Math.abs(error) > 0.008) this.ratio = 1 + Math.sign(error) * 0.0005
     else if (Math.abs(error) < 0.002) this.ratio = 1
     const out = this.resampler.run(input, this.ratio)
     if (!out[0].length) return

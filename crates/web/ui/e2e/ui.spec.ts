@@ -66,7 +66,7 @@ test('the tab survives a reload', async ({ page }) => {
 test('settings: channels and audio; tools: the oscillator and the monitor', async ({ page }) => {
   await open(page, (s) => (s.auth.logged_in = true))
   await expect(page.getByRole('tab', { name: 'Settings' })).toHaveAttribute('aria-selected', 'true')
-  await expect(page.getByRole('tab')).toHaveText(['Settings', 'Meters', 'Observability', 'Tools'])
+  await expect(page.getByRole('tab')).toHaveText(['Settings', 'Meters', 'Tools', 'Observability'])
   await expect(page.getByRole('heading', { name: 'Channels' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Restart audio' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Oscillator' })).toBeHidden()
@@ -515,7 +515,7 @@ test.describe('Spanish', () => {
   })
   test('follows the browser language', async ({ page }) => {
     await open(page)
-    await expect(page.getByRole('tab')).toHaveText(['Ajustes', 'Vúmetros', 'Observabilidad', 'Herramientas'])
+    await expect(page.getByRole('tab')).toHaveText(['Ajustes', 'Vúmetros', 'Herramientas', 'Observabilidad'])
     await page.getByRole('tab', { name: 'Herramientas' }).click()
     await expect(page.getByRole('heading', { name: 'Oscilador' })).toBeVisible()
     await page.getByRole('tab', { name: 'Observabilidad' }).click()

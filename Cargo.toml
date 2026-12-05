@@ -4,7 +4,7 @@ members = ["crates/audio/*", "crates/clock/*", "crates/control", "crates/web"]
 
 # pi-dante's own crates share one version, the package's.
 [workspace.package]
-version = "0.7.0"
+version = "0.7.1"
 
 [workspace.dependencies]
 arrayvec = { version = "0.7.4", default-features = false }

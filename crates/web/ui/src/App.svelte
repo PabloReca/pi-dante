@@ -9,7 +9,7 @@
   import Logo from './Logo.svelte'
 
   let data = $state<State | null>(null)
-  const TABS = ['settings', 'meters', 'observability', 'tools'] as const
+  const TABS = ['settings', 'meters', 'tools', 'observability'] as const
   type Tab = (typeof TABS)[number]
   const tabOf = (): Tab => TABS.find((x) => location.hash === `#${x}`) ?? 'settings'
   const tabName = (x: Tab) => ({ settings: t.tabSettings, meters: t.tabMeters, observability: t.tabObservability, tools: t.tabTools })[x]
