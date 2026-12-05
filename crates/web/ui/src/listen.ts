@@ -180,9 +180,14 @@ export class Listener {
     if (fixed + START_BUFFER_S * 1000 > this.maxLatencyMs) return this.stop({ reason: 'network', p95: worst })
     const typical = [...this.rtts].sort((a, b) => a - b)[this.rtts.length >> 1] ?? worst
     this.maxBuffer = Math.max(START_BUFFER_S, (this.maxLatencyMs - fixed) / 1000 - 0.01)
+    const before = this.target
     this.target = this.floor = Math.min(this.maxBuffer, START_BUFFER_S + (2 * (worst - typical)) / 1000)
-    // Make room at once (a moment of silence while starting) rather than slowly.
-    if (this.ctx) this.next = Math.max(this.next, this.ctx.currentTime + this.target)
+    // A much larger buffer is made at once, with a moment of silence that counts as a dropout;
+    // a little more is taken slowly, unheard.
+    if (this.ctx && this.target - before >= 0.02 && this.next - this.ctx.currentTime < this.target) {
+      this.next = this.ctx.currentTime + this.target
+      this.events.push({ t: performance.now(), lost: 0, dropout: 1, blocks: 0, bytes: 0 })
+    }
     this.rtts = this.rtts.slice(-5)
     this.timers.push(window.setInterval(() => this.ping(), 500))
   }

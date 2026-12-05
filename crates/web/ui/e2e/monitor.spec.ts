@@ -257,8 +257,9 @@ test('on a network that varies, the buffer starts large enough', async ({ page }
   await max.press('Enter')
   await card(page).getByRole('button', { name: 'Monitor' }).click()
   await expect(card(page).getByText('Checking the network…')).toBeHidden({ timeout: 10_000 })
-  // Five seconds later, the last five seconds had no dropouts, within the maximum.
-  await page.waitForTimeout(6000)
+  // Starting with a larger buffer is one dropout (counted); after it, five seconds without any,
+  // within the maximum.
+  await page.waitForTimeout(8000)
   const s = (await card(page).getByRole('status').textContent()) ?? ''
   console.log('varying network:', s)
   expect(s).toContain(' 0 dropouts')
