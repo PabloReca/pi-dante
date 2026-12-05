@@ -38,11 +38,18 @@ async function pi(page: Page): Promise<Pi> {
     const channels = new URL(ws.url()).searchParams.get('ch')!.split(',').length
     const start = Date.now()
     let seq = 0
+    // Stopped when the socket or the page closes, whichever comes first: a timer left running
+    // would keep sending to a dead socket after the test.
     const timer = setInterval(() => {
-      for (const due = Math.floor((Date.now() - start) / 10); seq < due; seq++) {
-        if (!p.skip(seq)) ws.send(frame(seq, channels))
+      try {
+        for (const due = Math.floor((Date.now() - start) / 10); seq < due; seq++) {
+          if (!p.skip(seq)) ws.send(frame(seq, channels))
+        }
+      } catch {
+        clearInterval(timer)
       }
     }, 4)
+    page.once('close', () => clearInterval(timer))
     ws.onMessage((m) => {
       const msg = JSON.parse(String(m))
       if (msg.type === 'ping') setTimeout(() => ws.send(JSON.stringify({ type: 'pong', id: msg.id })), p.pongDelay(msg.id))
