@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0
+
+- Tabs: Settings (channels and audio; was Audio), Meters, Observability (was Monitoring, so it is not confused with monitor mode) and Tools (the oscillator and the monitor). On a phone the tabs take two rows when they do not fit.
+- Monitor mode: listen in the browser to one channel (mono) or two (left and right), inputs or outputs, 24 bits, about 80 ms behind on a cable. Needs the password. One listener at a time; anyone logged in can take control, and the other one is told who and when. Not in Safari.
+- Listening never holds up the audio: blocks the browser or the network cannot take are dropped (counted, and warned about as "not enough bandwidth"). It stops by itself when the network is too slow (95% of round trips over 10 ms) or the delay on pi-dante's side stays over 200 ms for 3 s.
+
 ## 0.6.1
 
 - Web: levels below -60 dBFS (a WING sends about -100 dBFS of noise on unused inputs) broke the page, which stopped updating; the channel counts next to Apply stayed empty.
