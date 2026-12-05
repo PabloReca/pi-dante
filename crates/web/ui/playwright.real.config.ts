@@ -10,6 +10,7 @@ export default defineConfig({
   use: {
     baseURL: 'http://pi-dante.test:8811',
     locale: 'en-US',
+    trace: 'retain-on-failure',
     launchOptions: { args: ['--host-resolver-rules=MAP pi-dante.test 127.0.0.1'] },
   },
 })

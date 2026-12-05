@@ -31,6 +31,11 @@ jobs:
       - run: pnpm exec playwright install --with-deps chromium-headless-shell
       - run: pnpm e2e
       - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: ui-test-results
+          path: crates/web/ui/test-results
+      - uses: actions/upload-artifact@v7
         with:
           name: ui
           path: crates/web/ui/dist
@@ -120,6 +125,14 @@ jobs:
       - run: pnpm exec playwright install --with-deps chromium-headless-shell
       - name: Listen in the browser
         run: sudo env "PATH=$PATH" PLAYWRIGHT_BROWSERS_PATH=$PLAYWRIGHT_BROWSERS_PATH PI_DANTE_BIN=$GITHUB_WORKSPACE/target/release IFACE=$(ip -o -4 route show default | awk '{print $5; exit}') pnpm exec playwright test -c playwright.real.config.ts
+      - name: Results and the devices' logs
+        if: failure()
+        run: sudo cp -r /tmp/pdreal-* test-results/ && sudo chmod -R a+r test-results
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: browser-test-results
+          path: crates/web/ui/test-results
 
   ptp:
     needs: build
