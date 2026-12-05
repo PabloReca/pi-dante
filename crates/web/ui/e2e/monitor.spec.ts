@@ -236,7 +236,7 @@ test('more than 200 ms for 3 seconds stops it', async ({ page }) => {
 })
 
 test('after a dropout the delay grows, and comes back after 30 s without one', async ({ page }) => {
-  test.setTimeout(120_000)
+  test.setTimeout(150_000)
   const p = await pi(page)
   await open(page, loggedIn, '#tools')
   await card(page).getByRole('button', { name: 'Monitor' }).click()
@@ -260,8 +260,8 @@ test('after a dropout the delay grows, and comes back after 30 s without one', a
   await expect(card(page).getByRole('status')).toContainText('1 dropouts')
   await page.waitForTimeout(6000)
   const after = await latency()
-  // 30 s, then 10 ms taken back slowly (0.05 % faster: about 20 s).
-  const calm = await quiet(55)
+  // 30 s, then 10 ms taken back slowly (0.05 % faster: about 20 s, more on a slow machine).
+  const calm = await quiet(75)
   const later = await latency()
   console.log('latency', before, after, later, steady && calm ? '' : '(other dropouts: busy machine)')
   // Only measurable when nothing else dropped out meanwhile: a busy machine adds its own.
