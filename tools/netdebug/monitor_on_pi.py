@@ -118,7 +118,18 @@ def send(s, obj):
 
 
 def main():
-    call("/api/login", {"password": getpass.getpass(f"web password of {PI}: ")})
+    for attempt in range(3):
+        try:
+            call("/api/login", {"password": getpass.getpass(f"web password of {PI}: ")})
+            break
+        except urllib.error.HTTPError as e:
+            if e.code == 403:
+                sys.exit("no web password is set on the Pi: sudo pi-dante set-password")
+            if e.code == 429:
+                sys.exit("too many attempts: wait a minute")
+            print("wrong password" if e.code == 401 else f"login failed: {e.code}")
+    else:
+        sys.exit("not logged in")
     print(f"{MINUTES:g} min without listening, then {MINUTES:g} min listening to {CHANNELS}", flush=True)
     results = [period("without", False), period("listening", True)]
     print()
