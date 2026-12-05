@@ -64,6 +64,8 @@ pub struct Config {
     pub tone_hz: f64,
     pub tone_dbfs: f64,
     pub control_socket: PathBuf,
+    /// Listening from the web.
+    pub monitor_socket: PathBuf,
     /// Where settings changed from the web are kept.
     pub state_dir: PathBuf,
     pub subscriptions: Vec<Subscription>,
@@ -87,6 +89,7 @@ impl Default for Config {
             tone_hz: 1000.0,
             tone_dbfs: -9.0,
             control_socket: pi_dante_control::AUDIO_SOCKET.into(),
+            monitor_socket: pi_dante_control::MONITOR_SOCKET.into(),
             state_dir: "/var/lib/pi-dante".into(),
             subscriptions: Vec::new(),
             inferno: BTreeMap::new(),

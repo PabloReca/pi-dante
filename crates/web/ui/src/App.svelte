@@ -1,17 +1,18 @@
 <script lang="ts">
   import { ApiError, control, getState, login, logout, type State } from './api'
     import { t } from './i18n'
-  import Audio from './Audio.svelte'
+  import Settings from './Settings.svelte'
+  import Tools from './Tools.svelte'
   import Meters from './Meters.svelte'
-  import Monitor from './Monitor.svelte'
+  import Observability from './Observability.svelte'
   import Confirm from './Confirm.svelte'
   import Logo from './Logo.svelte'
 
   let data = $state<State | null>(null)
-  const TABS = ['audio', 'meters', 'monitor'] as const
+  const TABS = ['settings', 'meters', 'observability', 'tools'] as const
   type Tab = (typeof TABS)[number]
-  const tabOf = (): Tab => TABS.find((x) => location.hash === `#${x}`) ?? 'audio'
-  const tabName = (x: Tab) => (x === 'audio' ? t.tabAudio : x === 'meters' ? t.tabMeters : t.tabMonitor)
+  const tabOf = (): Tab => TABS.find((x) => location.hash === `#${x}`) ?? 'settings'
+  const tabName = (x: Tab) => ({ settings: t.tabSettings, meters: t.tabMeters, observability: t.tabObservability, tools: t.tabTools })[x]
   let tab = $state<Tab>(tabOf())
   $effect(() => {
     const follow = () => (tab = tabOf())
@@ -117,25 +118,26 @@
   {/if}
 
   {#if data}
-    <div class="mb-4 flex gap-1 border-b border-line" role="tablist">
+    <div class="mb-4 flex flex-wrap border-b border-line sm:gap-1" role="tablist">
       {#each TABS as x}
         <a
           role="tab"
           href="#{x}"
           aria-selected={tab === x}
-          class="-mb-px border-b-2 px-4 py-2 no-underline {tab === x ? 'border-accent text-ink' : 'border-transparent text-muted hover:text-ink'}"
+          class="-mb-px shrink-0 border-b-2 px-2.5 py-2 whitespace-nowrap no-underline sm:px-4 {tab === x ? 'border-accent text-ink' : 'border-transparent text-muted hover:text-ink'}"
         >{tabName(x)}</a>
       {/each}
     </div>
 
-    <div hidden={tab !== 'monitor'}><Monitor {data} /></div>
+    <div hidden={tab !== 'observability'}><Observability {data} /></div>
     {#if !audio}
-      <p class="notice border-l-bad" hidden={tab === 'monitor'}>{t.audioDown}</p>
+      <p class="notice border-l-bad" hidden={tab === 'observability'}>{t.audioDown}</p>
     {:else}
       <div hidden={tab !== 'meters'}><Meters {audio} /></div>
-      <main class="grid gap-4" hidden={tab !== 'audio'}>
-        <Audio {audio} loggedIn={data.auth.logged_in} {canEdit} {send} onerror={(m) => (message = m)} />
+      <main class="grid gap-4" hidden={tab !== 'settings'}>
+        <Settings {audio} {canEdit} {send} />
       </main>
+      <div hidden={tab !== 'tools'}><Tools {audio} loggedIn={data.auth.logged_in} onerror={(m) => (message = m)} /></div>
     {/if}
     <footer class="my-5 text-center text-sm text-muted">pi-dante {data.version} · {t.unofficial}</footer>
   {/if}

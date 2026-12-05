@@ -4,6 +4,7 @@ use std::sync::PoisonError;
 pub mod auth;
 pub mod history;
 pub mod logs;
+pub mod monitor;
 pub mod system;
 
 use auth::{Auth, Login, COOKIE};
@@ -33,6 +34,7 @@ const SYSTEM_INTERVAL: Duration = Duration::from_millis(900);
 pub struct Options {
     pub audio_socket: PathBuf,
     pub clock_socket: PathBuf,
+    pub monitor_socket: PathBuf,
     pub password_file: PathBuf,
     pub root: PathBuf,
     /// Reads the services' logs.
@@ -69,6 +71,10 @@ fn routes(app: Arc<App>) -> Router {
         .route(
             "/api/control",
             post(control).route_layer(middleware::from_fn_with_state(app.clone(), require_login)),
+        )
+        .route(
+            "/api/monitor",
+            get(monitor::listen).route_layer(middleware::from_fn_with_state(app.clone(), require_login)),
         )
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
@@ -131,8 +137,14 @@ async fn snapshot(app: &App) -> (system::System, Option<pi_dante_control::AudioS
 }
 
 async fn state(State(app): Shared, headers: HeaderMap) -> Json<Value> {
-    let (system, audio, clock) = snapshot(&app).await;
+    let (system, mut audio, clock) = snapshot(&app).await;
     let logged_in = token(&headers).is_some_and(|t| app.auth.valid(t));
+    // Who is listening is shown only to those who could take over.
+    if !logged_in {
+        if let Some(a) = audio.as_mut() {
+            a.monitor = None;
+        }
+    }
     Json(json!({
         "system": system,
         "audio": audio,
@@ -274,7 +286,7 @@ pub async fn serve(listen: &str, options: Options) -> std::io::Result<()> {
     log::info!("listening on {listen}");
     let app = app(options);
     tokio::spawn(sample(app.clone()));
-    axum::serve(listener, routes(app)).await
+    axum::serve(listener, routes(app).into_make_service_with_connect_info::<std::net::SocketAddr>()).await
 }
 
 #[cfg(test)]
@@ -299,6 +311,7 @@ mod tests {
         let options = Options {
             audio_socket: audio.clone(),
             clock_socket: d.join("c.sock"),
+            monitor_socket: d.join("m.sock"),
             password_file: f,
             root: d.join("root"),
             journalctl: fake_journalctl(&d).display().to_string(),
@@ -445,6 +458,40 @@ mod tests {
         send(&e.app, "POST", "/api/logout", &c, "").await;
         let (s, ..) = send(&e.app, "POST", "/api/control", &c, r#"{"cmd":"restart"}"#).await;
         assert_eq!(s, 401);
+    }
+
+    #[tokio::test]
+    async fn who_listens_is_shown_only_after_logging_in() {
+        let e = env("who", Some("correct horse"));
+        let status: control::AudioStatus = serde_json::from_value(json!({
+            "name": "pi", "version": "0", "tone": {"on": false, "hz": 1000.0, "dbfs": -9.0, "channels": []},
+            "sample_rate": 48000, "latency_ms": 10.0, "clock_ready": true, "uptime_s": 1, "rx": [], "tx": [],
+            "usb": null, "devices": [],
+            "monitor": {"who": "Edge · Windows (10.0.0.9)", "since": 1, "channels": [{"dir": "rx", "n": 1}], "sent": 0, "dropped": 0},
+        }))
+        .unwrap();
+        let path = e.audio.clone();
+        tokio::spawn(async move {
+            control::serve(&path, move |_| {
+                let status = status.clone();
+                async move {
+                    control::Response {
+                        error: None,
+                        status: Some(status),
+                    }
+                }
+            })
+            .await
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let (_, _, b) = send(&e.app, "GET", "/api/state", "", "").await;
+        let v: Value = serde_json::from_str(&b).unwrap();
+        assert_eq!(v["audio"]["name"], "pi");
+        assert!(v["audio"].get("monitor").is_none(), "{b}");
+        let c = log_in(&e.app).await;
+        let (_, _, b) = send(&e.app, "GET", "/api/state", &c, "").await;
+        let v: Value = serde_json::from_str(&b).unwrap();
+        assert_eq!(v["audio"]["monitor"]["who"], "Edge · Windows (10.0.0.9)");
     }
 
     #[tokio::test]

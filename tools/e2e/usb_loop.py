@@ -4,14 +4,18 @@
 snd-aloop stands in for the USB gadget: what one side plays, the other captures, and its clock
 can be shifted. Usage (root): usb_loop.py <target/release> [interface] [ppm] [seconds] [stall_ms]
 With stall_ms the daemon is frozen once; the audio must come back quickly.
+With MONITOR=1 in the environment, someone listens all along to A's input 1 (which the USB
+playback takes) and output 1 (from the computer): the main audio must not change, and the
+listened audio must be the tone wherever it is not marked late.
 """
-import array, math, os, pathlib, signal, subprocess, sys, tempfile, time
+import array, json, math, os, pathlib, signal, socket, struct, subprocess, sys, tempfile, threading, time
 
 BIN = pathlib.Path(sys.argv[1]).resolve()
 IFACE = sys.argv[2] if len(sys.argv) > 2 else "eth0"
 PPM = int(sys.argv[3]) if len(sys.argv) > 3 else 0
 SECONDS = int(sys.argv[4]) if len(sys.argv) > 4 else 60
 STALL = int(sys.argv[5]) if len(sys.argv) > 5 else 0
+MONITOR = os.environ.get("MONITOR") == "1"
 MAX_GAP = 0.5  # seconds of disturbed audio after a stall
 D = pathlib.Path(tempfile.mkdtemp())
 ENV = {**os.environ, "HOME": str(D), "RUST_LOG": "info"}
@@ -43,13 +47,56 @@ def check(x, name, level):
     return not bad and abs(peak / 2**31 - level) < 0.002
 
 
+def listen(path, blocks, stop):
+    """Read the monitor socket of A: input 1 left, output 1 right."""
+    s = socket.socket(socket.AF_UNIX)
+    s.connect(str(path))
+    s.sendall(json.dumps({"channels": [{"dir": "rx", "n": 1}, {"dir": "tx", "n": 1}], "who": "usb_loop"}).encode() + b"\n")
+    f = s.makefile("rb")
+    assert f.readline().strip() == b"{}"
+    # Only kept here; decoding while the audio runs would load the machine that plays the
+    # computer's part (aplay, arecord) and cause its own dropouts.
+    while not stop.is_set():
+        n = struct.unpack("<I", f.read(4))[0]
+        blocks.append(f.read(n))
+
+
+def decode(frames):
+    out = []
+    for frame in frames:
+        _, ch, flags, _, seq, pos = struct.unpack("<BBBBIQ", frame[:16])
+        x = frame[16:]
+        out.append((seq, pos, flags, [int.from_bytes(x[i:i + 3], "little", signed=True) for i in range(0, len(x), 3)]))
+    return out
+
+
+def check_listened(blocks, channel, level):
+    """The tone, except in blocks marked late or after a gap (the monitor may lose audio, but
+    must say so). Returns the number of marked blocks."""
+    seqs = [b[0] for b in blocks]
+    assert seqs == list(range(seqs[0], seqs[0] + len(seqs))), "listened blocks missing"
+    marked = {i for i, b in enumerate(blocks) if b[2]}
+    x = [s for b in blocks for s in b[3][channel::2]]
+    first = next(i for i, v in enumerate(x) if abs(v) > 1e4)
+    start = (first // 480 + RATE * 20 // 480) * 480  # after the clock difference is learned
+    s = x[start:]
+    peak = max(map(abs, s))
+    k = 2 * math.cos(2 * math.pi * HZ / RATE)
+    bad = [start + i for i in range(1, len(s) - 1) if abs(s[i + 1] + s[i - 1] - k * s[i]) / peak > 1e-3]
+    unmarked = [i for i in bad if not ({i // 480, (i - 1) // 480, (i + 1) // 480} & marked)]
+    name = "listened input 1" if channel == 0 else "listened output 1"
+    print(f"{name}: {len(s) / RATE:.0f} s, peak {peak / 2**23:.4f}, {len(marked)} blocks marked late, {len(bad)} glitches, {len(unmarked)} unmarked", flush=True)
+    assert not unmarked and abs(peak / 2**23 - level) < 0.002, name
+    return len(marked)
+
+
 def main():
     subprocess.run(["modprobe", "snd-aloop", "index=7", "id=Loop", "pcm_substreams=1"], check=True)
     for n, local, pid, port, other in (("a", 'device = "hw:Loop,0,0"', 101, 14400, "b"), ("b", f'device = ""\ntone = true\ntone_hz = {HZ}', 102, 14500, "a")):
         subs = ", ".join(f'{{ rx = {i}, channel = "0{i}", device = "pdtest-{other}" }}' for i in (1, 2))
         (D / f"{n}.toml").write_text(
             f'name = "pdtest-{n}"\ninterface = "{IFACE}"\n{local}\nclock_path = "{D}/clock"\n'
-            f'control_socket = "{D}/{n}.sock"\nstate_dir = "{D}"\n'
+            f'control_socket = "{D}/{n}.sock"\nmonitor_socket = "{D}/{n}-monitor.sock"\nstate_dir = "{D}"\n'
             f'inferno = {{ PROCESS_ID = "{pid}", ALT_PORT = "{port}" }}\nsubscriptions = [{subs}]\n')
     frames = RATE * (SECONDS + 30)
     tone = array.array("i")
@@ -71,12 +118,16 @@ def main():
     # The computer appears only now; the network side has been running all along.
     start("aplay", "aplay", "-q", "-D", "hw:Loop,1,0", *raw, D / "tone.raw")
     rec = start("arecord", "arecord", "-q", "-D", "hw:Loop,1,0", *raw, "-d", SECONDS + 25, D / "out.raw")
+    listened, stop = [], threading.Event()
+    if MONITOR:
+        threading.Thread(target=listen, args=(D / "a-monitor.sock", listened, stop), daemon=True).start()
     if STALL:
         time.sleep(25 + SECONDS / 2)
         a.send_signal(signal.SIGSTOP)
         time.sleep(STALL / 1000)
         a.send_signal(signal.SIGCONT)
     rec.wait(SECONDS + 60)
+    stop.set()
     assert a.poll() is None, "the daemon died"
     def frames(path):
         x = array.array("i")
@@ -95,6 +146,11 @@ def main():
     # The computer plays at -20 dBFS; the oscillator of B is at its default, -9 dBFS.
     for name, x, level in (("computer to network", to_net, 0.1), ("network to computer", to_computer, 10 ** (-9 / 20))):
         ok &= check(x[0::2], f"{name}, left", level) & check(x[1::2], f"{name}, right", level)
+    if MONITOR:
+        # Input 1 is B's oscillator; output 1 is what the computer plays (-20 dBFS).
+        listened = decode(listened)
+        check_listened(listened, 0, 10 ** (-9 / 20))
+        check_listened(listened, 1, 0.1)
     log = (D / "a.log").read_text()
     print("\n".join(l for l in log.splitlines() if "capture" in l or "playback" in l)[-2500:])
     assert ok

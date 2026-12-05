@@ -78,6 +78,14 @@ impl MediaRing {
         }
     }
 
+    /// Read one channel without changing it, so other readers still get the audio.
+    pub fn peek(&self, channel: usize, pos: usize, out: &mut [i32]) {
+        let ch = &self.channels[channel];
+        for (i, s) in out.iter_mut().enumerate() {
+            *s = ch[pos.wrapping_add(i) & self.mask].load(Ordering::Relaxed);
+        }
+    }
+
     /// Highest absolute sample in a range, per channel.
     pub fn peaks(&self, pos: usize, frames: usize) -> Vec<u32> {
         self.channels
@@ -121,5 +129,17 @@ mod tests {
         let mut out = [0; 3];
         r.take(3, &mut out);
         assert_eq!(out, [4, 4, 4]);
+    }
+
+    #[test]
+    fn peek_leaves_the_audio_for_the_others() {
+        let r = MediaRing::new(2, 8);
+        r.write(6, &[1, 10, 2, 20, 3, 30]); // wraps
+        let mut x = [0; 3];
+        r.peek(1, 6, &mut x);
+        assert_eq!(x, [10, 20, 30]);
+        let mut all = [0; 6];
+        r.take(6, &mut all);
+        assert_eq!(all, [1, 10, 2, 20, 3, 30]);
     }
 }

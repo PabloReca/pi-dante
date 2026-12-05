@@ -3,17 +3,14 @@
   import { ask } from './Confirm.svelte'
   import { duration, fixed } from './format'
   import { t } from './i18n'
-  import Oscillator from './Oscillator.svelte'
 
   interface Props {
     audio: Audio
-    loggedIn: boolean
     /** Logged in and not waiting for a change. */
     canEdit: boolean
     send: (body: object) => Promise<void>
-    onerror: (message: string) => void
   }
-  let { audio, loggedIn, canEdit, send, onerror }: Props = $props()
+  let { audio, canEdit, send }: Props = $props()
 
   let rxCount = $state<number | null>(null)
   let txCount = $state<number | null>(null)
@@ -43,7 +40,6 @@
 </script>
 
 <div class="grid items-stretch gap-4 md:grid-cols-2">
-  <Oscillator {audio} enabled={loggedIn} {onerror} />
 
   <section class="card">
     <h2 class="card-title">{t.channels}</h2>

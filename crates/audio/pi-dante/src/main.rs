@@ -5,6 +5,7 @@ mod discovery;
 mod follow;
 mod gadget;
 mod logging;
+mod monitor;
 #[cfg(target_os = "linux")]
 mod pcm;
 #[cfg(target_os = "linux")]
@@ -94,6 +95,8 @@ enum Command {
         audio_socket: PathBuf,
         #[arg(long, default_value = pi_dante_control::CLOCK_SOCKET)]
         clock_socket: PathBuf,
+        #[arg(long, default_value = pi_dante_control::MONITOR_SOCKET)]
+        monitor_socket: PathBuf,
         #[arg(long, default_value = PASSWORD_FILE)]
         password_file: PathBuf,
     },
@@ -170,11 +173,13 @@ async fn main() {
             listen,
             audio_socket,
             clock_socket,
+            monitor_socket,
             password_file,
         } => {
             let options = pi_dante_web::Options {
                 audio_socket,
                 clock_socket,
+                monitor_socket,
                 password_file,
                 root: "/".into(),
                 journalctl: "journalctl".into(),
@@ -413,6 +418,7 @@ struct Daemon {
     /// Oscillator level in dBFS, as `f64` bits; read by the tone thread.
     tone_dbfs: Arc<AtomicU64>,
     table: Arc<Mutex<discovery::Table>>,
+    monitor: Arc<monitor::Monitor>,
     began: Instant,
 }
 
@@ -467,6 +473,7 @@ impl Daemon {
                 playback: self.playback.lock().unwrap_or_else(PoisonError::into_inner).clone(),
             }),
             devices: self.table.lock().unwrap_or_else(PoisonError::into_inner).devices(&self.config.name),
+            monitor: self.monitor.status(),
         }
     }
 
@@ -590,6 +597,15 @@ async fn run(config: Config, record: Option<PathBuf>) {
     let capture = Arc::new(Mutex::new(Stream::default()));
     let playback = Arc::new(Mutex::new(Stream::default()));
     let levels = Arc::new(Mutex::new(Levels::default()));
+    let monitor = Arc::new(monitor::Monitor::default());
+    {
+        let (socket, monitor, rx, tx) = (config.monitor_socket.clone(), monitor.clone(), config.rx_channels, config.tx_channels);
+        tokio::spawn(async move {
+            if let Err(e) = monitor::serve(&socket, monitor, rx, tx).await {
+                warn!("no monitor socket at {}: {e}", socket.display());
+            }
+        });
+    }
     let all = all_channels(config.tx_channels);
     tx.reserve(if config.tone { all } else { 0 });
     let daemon = Daemon {
@@ -602,6 +618,7 @@ async fn run(config: Config, record: Option<PathBuf>) {
         tone_choice: Mutex::new(all),
         tone_dbfs: Arc::new(AtomicU64::new(config.tone_dbfs.to_bits())),
         table,
+        monitor: monitor.clone(),
         began: Instant::now(),
         config: config.clone(),
     };
@@ -648,6 +665,7 @@ async fn run(config: Config, record: Option<PathBuf>) {
                 &capture,
                 &playback,
                 daemon.tone_dbfs.clone(),
+                monitor.clone(),
                 record.clone(),
             );
         }
@@ -690,8 +708,13 @@ fn start_audio(
     capture: &Arc<Mutex<Stream>>,
     playback: &Arc<Mutex<Stream>>,
     tone_dbfs: Arc<AtomicU64>,
+    monitor: Arc<monitor::Monitor>,
     record: Option<PathBuf>,
 ) {
+    {
+        let (clock, rx, tx) = (Clock::new(server, start.clone()), rx.clone(), tx.clone());
+        spawn("monitor", false, move || monitor::tap(monitor, clock, rx, tx));
+    }
     for ring in [rx, tx] {
         let ring = ring.clone();
         let clock = Clock::new(server, start.clone());

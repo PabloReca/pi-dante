@@ -1,0 +1,10 @@
+# The build image plus Node, pnpm and Chromium, for the browser tests against the real binaries.
+#   podman build --platform linux/arm64 -t pi-dante-browser tools/e2e/browser
+#   tools/e2e/browser/run.sh
+FROM localhost/pi-dante-build
+ENV PNPM_HOME=/root/.local/share/pnpm
+ENV PATH=$PNPM_HOME/bin:$PNPM_HOME:$PATH
+RUN curl -fsSL https://get.pnpm.io/install.sh | ENV="$HOME/.bashrc" SHELL=/bin/bash sh - \
+ && pnpm env use --global 24 \
+ && pnpm dlx playwright@1.65.2 install --with-deps chromium-headless-shell \
+ && rm -rf /var/lib/apt/lists/*

@@ -32,6 +32,8 @@ export interface Audio {
   tx: Channel[]
   usb: { capture: Stream; playback: Stream } | null
   devices: { name: string; channels: string[] }[]
+  /** Who is listening from a browser; only shown when logged in. */
+  monitor?: { who: string; since: number; channels: { dir: 'rx' | 'tx'; n: number }[]; sent: number; dropped: number; late: number }
 }
 interface Usage {
   used: number

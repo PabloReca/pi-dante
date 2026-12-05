@@ -1,4 +1,7 @@
 //! One JSON request and one JSON response per connection, over a Unix socket.
+//! Listening (see `monitor`) has its own socket, which streams audio.
+
+pub mod monitor;
 
 use serde::{Deserialize, Serialize};
 use std::{future::Future, io, os::unix::fs::PermissionsExt, path::Path, sync::Arc, time::Duration};
@@ -9,6 +12,7 @@ use tokio::{
 
 pub const AUDIO_SOCKET: &str = "/run/pi-dante/audio.sock";
 pub const CLOCK_SOCKET: &str = "/run/pi-dante/clock.sock";
+pub const MONITOR_SOCKET: &str = "/run/pi-dante/monitor.sock";
 const MAX_MESSAGE: u64 = 256 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -70,6 +74,9 @@ pub struct AudioStatus {
     pub tx: Vec<Channel>,
     pub usb: Option<Usb>,
     pub devices: Vec<Device>,
+    /// Who is listening, if anyone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monitor: Option<monitor::Status>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

@@ -12,7 +12,8 @@ Turn a Raspberry Pi 5 into a USB audio interface for audio-over-IP networks, com
 | USB audio, following the computer's clock | 64x64 with a Mac and with Windows 11 (WASAPI): every channel at its level and in order; 30 minutes 64x64 both ways at once on Windows: no xruns, no resyncs, no cuts |
 | Network audio, 0 to 64 channels each way at 48 kHz | 64 channels from the WING to the Pi and on to Windows over USB, no cuts |
 | PTPv1 clock: leads while no other device does | Leads on a network without a leader and Dante Virtual Soundcard follows it; handing over to a real leader not tested yet |
-| Web UI and API: oscillator on all outputs or one, meters, monitoring charts and logs (last hour) | Tested in a browser and end to end |
+| Web UI and API: oscillator on all outputs or one, meters, observability charts and logs (last hour) | Tested in a browser and end to end |
+| Monitor mode: listen to one or two channels (inputs or outputs) in the browser, 24 bits | Tested end to end in Chromium over plain HTTP, with simulated devices: the main audio is unchanged while someone listens; not yet on a Pi |
 | USB-C to a computer | A Mac (Pi on PoE) and Windows 11 Pro, at 480 Mbit/s |
 | ASIO4ALL (Windows) | 64x64 in one ASIO stream for 2 minutes: every channel at its level, no xruns, no cuts (about 48 ms each way with ASIO4ALL's default buffer) |
 
@@ -21,6 +22,8 @@ Turn a Raspberry Pi 5 into a USB audio interface for audio-over-IP networks, com
 - **Handing the clock over to a real Dante leader.** pi-dante leads when nobody else does and steps back for a better leader; tested with Dante Virtual Soundcard and between two Pis, not with Dante hardware.
 - **Statime's `test_software_timestamping`** fails on kernel 7.2 (Podman's VM) over loopback; the clock works on the Pi's 6.18. Check on newer kernels.
 - **Major updates of vendored crates** (Inferno, Searchfire): rand 0.10, interprocess 2, binary_serde 2, thiserror 2, trust-dns to hickory.
+- **Monitor mode on a Pi.** Measure on the Pi with USB 64x64 for 30 minutes, with and without someone listening: dropouts, resyncs, transmit lag, and how often the monitor reads late (on inputs the USB playback takes the audio about 5 ms after the clock). `PI_IP=<address> tools/netdebug/monitor_on_pi.py 30` does it through the web.
+- **Latency over USB on Windows and Mac.** Measure it on both (end to end and, if possible, per stage), then lower it if possible. The only figure so far is about 48 ms each way with ASIO4ALL's default buffer; Mac is not measured.
 
 ## Hardware
 
@@ -48,7 +51,7 @@ This starts `pi-dante`, one service with the network clock, audio and web inside
 ```sh
 systemctl status pi-dante          # running?
 sudo systemctl restart pi-dante    # restart everything
-journalctl -u 'pi-dante*' -f       # logs, also in the web under Monitoring
+journalctl -u 'pi-dante*' -f       # logs, also in the web under Observability
 ```
 
 Open `http://<address of the Pi>/`. It is read only until you set a password:
@@ -59,6 +62,15 @@ sudo pi-dante set-password
 
 The web interface uses plain HTTP. Use it only on a network you trust.
 
+### Monitor mode
+
+In the Tools tab, the **Monitor** card plays one channel (mono) or two (left and right) of the inputs or outputs in the browser, after logging in. It is meant for checking audio on a computer connected by cable: about 80 ms behind, 1.2 Mbit/s for one channel and 2.4 for two (24 bits). Chrome, Edge and Firefox; not Safari.
+
+- One listener at a time. If someone is listening, the card says who (browser and address) and since when, and **Take control** moves it to you at once; the other browser is told who took it.
+- Listening never holds up the audio: what the browser or the network cannot take is dropped, and the card warns about the bandwidth.
+- It stops by itself and stays grey until **Try again** when the network is too slow (95% of round trips over 10 ms; on a cable they are under 1 ms) or the delay on pi-dante's side stays over 200 ms for 3 s. The delay of the computer's own output (Bluetooth headphones, for example) is shown but does not count.
+- The audio travels unencrypted, like Dante itself.
+
 ### USB
 
 ```sh
@@ -66,7 +78,7 @@ sudo pi-dante usb enable    # edits config.txt and keeps a backup
 sudo reboot
 ```
 
-Then connect the USB-C port to the computer: the Pi bridges it to the network. The oscillator in the web sends a test tone instead, to all outputs or a single one, at -60 to 0 dBFS (-9 by default); changes take effect at once. `sudo pi-dante usb disable` undoes it.
+Then connect the USB-C port to the computer: the Pi bridges it to the network. The oscillator (web, Tools tab) sends a test tone instead, to all outputs or a single one, at -60 to 0 dBFS (-9 by default); changes take effect at once. `sudo pi-dante usb disable` undoes it.
 
 The card shows up as one device named "pi-dante". That needs the one-clock kernel module the package builds with DKMS (`sudo apt install dkms linux-headers-rpi-2712` first, see `packaging/uac2`); without it the computer shows two devices, with up to 27 channels each way.
 
