@@ -12,6 +12,8 @@ interface Pi {
   pongDelay: (id: number) => number
   /** Blocks not sent, as if dropped on the way. */
   skip: (seq: number) => boolean
+  /** Delay of each audio block on the way, in ms (a network that varies). */
+  delay: () => number
   /** Right channel silent; left the tone. Mono when the request has one channel. */
   socket: () => WebSocketRoute
 }
@@ -30,7 +32,7 @@ function frame(seq: number, channels: number) {
 }
 
 async function pi(page: Page): Promise<Pi> {
-  const p: Pi = { urls: [], pongDelay: () => 0, skip: () => false, socket: () => current! }
+  const p: Pi = { urls: [], pongDelay: () => 0, skip: () => false, delay: () => 0, socket: () => current! }
   let current: WebSocketRoute | null = null
   await page.routeWebSocket(/\/api\/monitor/, (ws) => {
     current = ws
@@ -38,13 +40,21 @@ async function pi(page: Page): Promise<Pi> {
     const channels = new URL(ws.url()).searchParams.get('ch')!.split(',').length
     const start = Date.now()
     let seq = 0
+    let lastAt = 0
+    const queue: [number, Buffer][] = []
     // Stopped when the socket or the page closes, whichever comes first: a timer left running
     // would keep sending to a dead socket after the test.
     const timer = setInterval(() => {
       try {
         for (const due = Math.floor((Date.now() - start) / 10); seq < due; seq++) {
-          if (!p.skip(seq)) ws.send(frame(seq, channels))
+          if (p.skip(seq)) continue
+          const f = frame(seq, channels)
+          // Delayed but in order, like TCP.
+          const at = Math.max(lastAt, Date.now() + p.delay())
+          lastAt = at
+          queue.push([at, f])
         }
+        while (queue.length && queue[0][0] <= Date.now()) ws.send(queue.shift()![1])
       } catch {
         clearInterval(timer)
       }
@@ -192,21 +202,67 @@ test('taken over: says who and when, and does not come back by itself', async ({
   expect(p.urls).toHaveLength(1)
 })
 
-test('a slow network greys it out until trying again', async ({ page }) => {
+test('a network too slow for the maximum latency greys it out until trying again', async ({ page }) => {
   const p = await pi(page)
-  p.pongDelay = () => 30
+  // Round trips of 400 ms: half of it, the buffer and a block do not fit in 200 ms.
+  p.pongDelay = () => 400
   await open(page, loggedIn, '#tools')
   await card(page).getByRole('button', { name: 'Monitor' }).click()
-  await expect(card(page).getByText(/^Network too slow: (3|4|5|6|7|8|9)\d\.\d ms \(95th percentile\), at most 10\. Is this computer on Wi-Fi\?$/)).toBeVisible()
+  await expect(card(page).getByText(/^Network too slow for a maximum latency of 200 ms: round trips of 4\d\d\.\d ms \(95th percentile\)\. Raise the maximum latency, or use a cable\.$/)).toBeVisible({ timeout: 10_000 })
   await expect(card(page).getByRole('button', { name: 'Monitor' })).toHaveCount(0)
   await expect(card(page).getByRole('combobox').first()).toBeDisabled()
   // It stays grey: nothing happens by itself.
   await page.waitForTimeout(1500)
   expect(p.urls).toHaveLength(1)
-  p.pongDelay = () => 0
+  // Raised to 600 ms, the same network fits.
+  const max = card(page).getByRole('spinbutton', { name: 'Max. latency' })
+  await expect(max).toBeEnabled()
+  await max.fill('600')
+  await max.press('Enter')
   await card(page).getByRole('button', { name: 'Try again' }).click()
   await expect(card(page).getByRole('button', { name: 'Stop' })).toBeVisible()
-  await expect(card(page).getByText('Checking the network…')).toBeHidden()
+  await expect(card(page).getByText('Checking the network…')).toBeHidden({ timeout: 10_000 })
+  await page.waitForTimeout(5000)
+  await expect(card(page).getByRole('button', { name: 'Stop' })).toBeVisible()
+  await expect(card(page).getByRole('status')).toContainText(/Latency (2|3|4|5)\d\d ms/)
+})
+
+test('the maximum latency is kept by the browser, within 100 and 1000 ms', async ({ page }) => {
+  await pi(page)
+  await open(page, loggedIn, '#tools')
+  const max = card(page).getByRole('spinbutton', { name: 'Max. latency' })
+  await expect(max).toHaveValue('200')
+  for (const [typed, kept] of [['450', '450'], ['5000', '1000'], ['20', '100'], ['', '100']]) {
+    await max.fill(typed)
+    await max.press('Enter')
+    await expect(max).toHaveValue(kept)
+  }
+  await max.fill('450')
+  await max.press('Enter')
+  await page.reload()
+  await expect(max).toHaveValue('450')
+  // Not changed while listening.
+  await card(page).getByRole('button', { name: 'Monitor' }).click()
+  await expect(max).toBeDisabled()
+})
+
+test('on a network that varies, the buffer starts large enough', async ({ page }) => {
+  const p = await pi(page)
+  // Like Tailscale from home: about 100 ms round trips that vary by some 40 ms.
+  p.pongDelay = () => 80 + Math.random() * 40
+  p.delay = () => 40 + Math.random() * 20
+  await open(page, loggedIn, '#tools')
+  const max = card(page).getByRole('spinbutton', { name: 'Max. latency' })
+  await max.fill('400')
+  await max.press('Enter')
+  await card(page).getByRole('button', { name: 'Monitor' }).click()
+  await expect(card(page).getByText('Checking the network…')).toBeHidden({ timeout: 10_000 })
+  // Five seconds later, the last five seconds had no dropouts, within the maximum.
+  await page.waitForTimeout(6000)
+  const s = (await card(page).getByRole('status').textContent()) ?? ''
+  console.log('varying network:', s)
+  expect(s).toContain(' 0 dropouts')
+  expect(Number(s.match(/Latency (\d+)/)![1])).toBeLessThan(400)
   await expect(card(page).getByRole('button', { name: 'Stop' })).toBeVisible()
 })
 

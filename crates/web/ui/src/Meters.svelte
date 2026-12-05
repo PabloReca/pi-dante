@@ -1,10 +1,36 @@
 <script lang="ts">
-  import type { Audio, Channel } from './api'
+  import { getLevels, type Audio, type Channel, type Levels } from './api'
   import { t } from './i18n'
   import Meter from './Meter.svelte'
   import { MARKS, position } from './meterScale'
 
-  let { audio }: { audio: Audio } = $props()
+  let { audio, visible }: { audio: Audio; visible: boolean } = $props()
+
+  // While shown, only the levels are asked for, ten times a second, without waiting for the last
+  // answer (two at most on the way): through a slow link the meters still move smoothly. The
+  // rest of the state comes with the page's usual updates.
+  const EVERY_MS = 100
+  let levels = $state<Levels | null>(null)
+  $effect(() => {
+    if (!visible) return
+    let pending = 0
+    const timer = setInterval(() => {
+      if (pending >= 2 || document.hidden) return
+      pending++
+      getLevels()
+        .then((l) => (levels = l))
+        .catch(() => (levels = null))
+        .finally(() => pending--)
+    }, EVERY_MS)
+    return () => {
+      clearInterval(timer)
+      levels = null
+    }
+  })
+  const withLevels = (list: Channel[], peaks: (number | null)[] | undefined) =>
+    peaks && peaks.length === list.length ? list.map((c, i) => ({ ...c, peak_db: peaks[i] })) : list
+  let rx = $derived(withLevels(audio.rx, levels?.rx))
+  let tx = $derived(withLevels(audio.tx, levels?.tx))
 </script>
 
 {#snippet group(title: string, kind: string, list: Channel[])}
@@ -33,6 +59,6 @@
 {/snippet}
 
 <div class="grid gap-4">
-  {@render group(t.inputs, t.input, audio.rx)}
-  {@render group(t.outputs, t.output, audio.tx)}
+  {@render group(t.inputs, t.input, rx)}
+  {@render group(t.outputs, t.output, tx)}
 </div>

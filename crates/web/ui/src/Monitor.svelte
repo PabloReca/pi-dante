@@ -2,7 +2,7 @@
   import type { Audio } from './api'
   import { fixed } from './format'
   import { t } from './i18n'
-  import { LATENCY_MAX_MS, NETWORK_MAX_MS, unsupported } from './listen'
+  import { LATENCY_LIMIT_MS, LATENCY_MIN_MS, unsupported } from './listen'
   import { listening } from './listening.svelte'
 
   let { audio, loggedIn }: { audio: Audio; loggedIn: boolean } = $props()
@@ -27,9 +27,9 @@
       case 'taken':
         return t.listenTaken.replace('{who}', s.who).replace('{time}', clock(s.at))
       case 'network':
-        return t.listenNetwork.replace('{ms}', Number.isFinite(s.p95) ? fixed(s.p95, 1) : '∞').replace('{max}', String(NETWORK_MAX_MS))
+        return t.listenNetwork.replace('{ms}', Number.isFinite(s.p95) ? fixed(s.p95, 1) : '∞').replace('{max}', String(l.maxLatencyMs))
       case 'latency':
-        return t.listenTooLate.replace('{ms}', fixed(s.ms, 0)).replace('{max}', String(LATENCY_MAX_MS))
+        return t.listenTooLate.replace('{ms}', fixed(s.ms, 0)).replace('{max}', String(l.maxLatencyMs))
       case 'audio':
         return t.listenAudio
       case 'logout':
@@ -67,6 +67,25 @@
       </label>
       <label class="grid gap-1 text-sm text-muted">{t.listenRight}
         <select class="field" bind:value={l.right} disabled={!loggedIn || !!l.listener || blocked}>{@render options(true)}</select>
+      </label>
+      <label class="grid gap-1 text-sm text-muted">{t.listenMaxLatency}
+        <span class="flex items-center gap-1.5">
+          <input
+            class="field w-20"
+            type="number"
+            min={LATENCY_MIN_MS}
+            max={LATENCY_LIMIT_MS}
+            step="10"
+            value={l.maxLatencyMs}
+            disabled={!loggedIn || !!l.listener}
+            onchange={(e) => {
+              const box = e.currentTarget
+              if (!Number.isNaN(box.valueAsNumber)) l.setMaxLatency(box.valueAsNumber)
+              box.value = String(l.maxLatencyMs)
+            }}
+          />
+          <span class="text-ink">ms</span>
+        </span>
       </label>
       {#if l.listener}
         <button class="btn btn-primary" onclick={() => l.listener?.stop()}>{t.listenStop}</button>

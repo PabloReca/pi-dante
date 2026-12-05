@@ -5,10 +5,14 @@
 // resampler follows the difference between the Pi's clock and the sound card's. See
 // crates/control/src/monitor.rs for the frames and crates/web/src/monitor.rs for the messages.
 
-/** The network test: 95% of the round trips must be faster than this. Cable is under 1 ms. */
-export const NETWORK_MAX_MS = 10
-/** Delay of what pi-dante controls (network and buffer), not the computer's own output. */
-export const LATENCY_MAX_MS = 200
+/**
+ * Maximum latency: the delay of what pi-dante controls (half the round trip, the buffer and one
+ * block), not the computer's own output. Chosen in the card and kept by each browser: 200 ms
+ * suits a cable at the venue; through Tailscale from home it needs more.
+ */
+export const LATENCY_DEFAULT_MS = 200
+export const LATENCY_MIN_MS = 100
+export const LATENCY_LIMIT_MS = 1000
 const LATENCY_FOR_S = 3
 const PINGS = 50
 const PING_EVERY_MS = 30
@@ -17,7 +21,6 @@ const TEST_AFTER_AUDIO_MS = 300
 const RATE = 48000
 const BLOCK_S = 480 / RATE
 const START_BUFFER_S = 0.05
-const MAX_BUFFER_S = 0.15
 /** After a dropout the buffer grows by 20 ms; every 30 s without one it comes back by 10 ms. */
 const SHRINK_AFTER_S = 30
 /** Fraction of blocks lost (or 2 dropouts) within 5 s before warning about the bandwidth. */
@@ -89,6 +92,10 @@ export class Listener {
   private ctx: AudioContext | null = null
   private next = 0
   private target = START_BUFFER_S
+  /** The most the buffer may grow to, so the latency stays under the maximum. */
+  private maxBuffer = START_BUFFER_S
+  /** What the buffer comes back to after dropouts. */
+  private floor = START_BUFFER_S
   private ahead: number | null = null
   private blocks = 0
   private steady = 0
@@ -110,6 +117,7 @@ export class Listener {
 
   constructor(
     private channels: string[],
+    private maxLatencyMs: number,
     private onstats: (s: Stats) => void,
     private onstop: (s: Stop) => void,
   ) {}
@@ -165,7 +173,16 @@ export class Listener {
     this.testing = false
     const all = [...this.rtts, ...Array(Math.max(0, PINGS - this.rtts.length)).fill(Infinity)]
     const worst = p95(all)
-    if (worst > NETWORK_MAX_MS) return this.stop({ reason: 'network', p95: worst })
+    // The network fits when half its slower round trips, the starting buffer and one block stay
+    // under the maximum. The buffer starts larger on a network that varies (twice the spread
+    // between the typical and the slower round trips) and may grow up to what the maximum allows.
+    const fixed = worst / 2 + BLOCK_S * 1000
+    if (fixed + START_BUFFER_S * 1000 > this.maxLatencyMs) return this.stop({ reason: 'network', p95: worst })
+    const typical = [...this.rtts].sort((a, b) => a - b)[this.rtts.length >> 1] ?? worst
+    this.maxBuffer = Math.max(START_BUFFER_S, (this.maxLatencyMs - fixed) / 1000 - 0.01)
+    this.target = this.floor = Math.min(this.maxBuffer, START_BUFFER_S + (2 * (worst - typical)) / 1000)
+    // Make room at once (a moment of silence while starting) rather than slowly.
+    if (this.ctx) this.next = Math.max(this.next, this.ctx.currentTime + this.target)
     this.rtts = this.rtts.slice(-5)
     this.timers.push(window.setInterval(() => this.ping(), 500))
   }
@@ -200,6 +217,8 @@ export class Listener {
     const flags = v.getUint8(2)
     const seq = v.getUint32(4, true)
     this.ws?.send(JSON.stringify({ type: 'ack', seq }))
+    // Older than the last one (cannot happen over TCP, but never count it as a huge loss).
+    if (this.lastSeq !== null && ((seq - this.lastSeq) | 0) <= 0) return
     const lost = (this.lastSeq === null ? 0 : (seq - this.lastSeq - 1) >>> 0) + (flags & 3 ? 1 : 0)
     this.lastSeq = seq
     const frames = (buffer.byteLength - 16) / 3 / channels
@@ -216,14 +235,14 @@ export class Listener {
       // Nothing left to play: start again with the buffer full.
       if (this.ahead !== null) {
         dropout = 1
-        this.target = Math.min(MAX_BUFFER_S, this.target + 0.02)
+        this.target = Math.min(this.maxBuffer, this.target + 0.02)
       }
       this.steady = now
       this.next = now + this.target
       this.ahead = this.target
     }
-    if (this.target > START_BUFFER_S && now - this.steady > SHRINK_AFTER_S) {
-      this.target = Math.max(START_BUFFER_S, this.target - 0.01)
+    if (this.target > this.floor && now - this.steady > SHRINK_AFTER_S) {
+      this.target = Math.max(this.floor, this.target - 0.01)
       this.steady = now
     }
     const ahead = this.next - now
@@ -275,7 +294,7 @@ export class Listener {
       warning: (blocks > 0 && sum('lost') / blocks > WARN_LOST) || sum('dropout') >= 2,
     }
     this.onstats(stats)
-    if (!this.testing && latencyMs !== null && latencyMs > LATENCY_MAX_MS) {
+    if (!this.testing && latencyMs !== null && latencyMs > this.maxLatencyMs) {
       this.overSince ??= t
       if (t - this.overSince > LATENCY_FOR_S * 1000) this.stop({ reason: 'latency', ms: latencyMs })
     } else {

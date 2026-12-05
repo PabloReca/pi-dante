@@ -63,6 +63,9 @@ export async function open(page: Page, change: (s: ReturnType<typeof base>) => v
     state.auth.logged_in = false
     return r.fulfill({ json: {} })
   })
+  await page.route('**/api/levels', (r) =>
+    state.audio ? r.fulfill({ json: { rx: state.audio.rx.map((c: any) => c.peak_db), tx: state.audio.tx.map((c: any) => c.peak_db) } }) : r.fulfill({ status: 503, json: { error: 'down' } }),
+  )
   await page.route('**/api/history*', (r) => r.fulfill({ json: history() }))
   await page.route('**/api/logs*', (r) => r.fulfill({ json: { limit: 1000, lines: logLines() } }))
   // The page must use its own dialogs, never the browser's.

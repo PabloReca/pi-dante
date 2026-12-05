@@ -22,6 +22,28 @@ test('meters are all in one row', async ({ page }) => {
   await expect(page.getByText('No channels.').filter({ visible: true })).toBeVisible()
 })
 
+test('meters ask for the levels ten times a second, only while shown', async ({ page }) => {
+  let calls = 0
+  page.on('request', (r) => r.url().endsWith('/api/levels') && calls++)
+  const { state } = await open(page, () => {}, '#meters')
+  // Even with the full state slow to come (as through a remote link), the meters follow.
+  await page.route('**/api/state', async (r) => {
+    await new Promise((d) => setTimeout(d, 1500))
+    await r.fulfill({ json: state })
+  })
+  calls = 0
+  await page.waitForTimeout(2000)
+  expect(calls).toBeGreaterThan(14)
+  expect(calls).toBeLessThan(26)
+  state.audio.rx[0].peak_db = -30.5
+  await expect(page.getByRole('meter', { name: 'Input RX 1 level' })).toHaveAttribute('aria-valuenow', '-30.5', { timeout: 400 })
+  await page.getByRole('tab', { name: 'Settings' }).click()
+  await page.waitForTimeout(300)
+  calls = 0
+  await page.waitForTimeout(1500)
+  expect(calls).toBe(0)
+})
+
 test('meters show the peak and a clip light', async ({ page }) => {
   await open(page, (s) => {
     s.audio.rx = [{ name: '01', peak_db: -0.2 }, { name: '02', peak_db: -23.4 }]

@@ -33,7 +33,7 @@
   <div class="relative h-48 w-3">
     <!-- Unlit segments show the zones faintly, like LEDs that are off. -->
     <div class="absolute inset-0 opacity-[0.22]" style:background={gradient}></div>
-    <div class="absolute inset-0 transition-[clip-path] duration-150 ease-out" style:background={gradient} style:clip-path="inset({100 - lit}% 0 0 0)"></div>
+    <div class="absolute inset-0 transition-[clip-path] duration-100 ease-linear" style:background={gradient} style:clip-path="inset({100 - lit}% 0 0 0)"></div>
     <!-- Gaps between segments. -->
     <div class="absolute inset-0 bg-[repeating-linear-gradient(to_top,transparent_0_3px,var(--panel)_3px_4px)]"></div>
     {#if hold !== null}

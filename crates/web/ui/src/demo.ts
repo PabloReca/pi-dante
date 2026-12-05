@@ -142,6 +142,10 @@ function logs(since: number, until: number) {
 export async function demo(path: string, body?: any) {
   await new Promise((r) => setTimeout(r, 60))
   if (path === '/api/state') return state()
+  if (path === '/api/levels') {
+    const a = state().audio!
+    return { rx: a.rx.map((c) => c.peak_db), tx: a.tx.map((c) => c.peak_db) }
+  }
   if (path.startsWith('/api/history')) return history(Number(new URL(path, location.href).searchParams.get('since') ?? 0))
   if (path === '/api/control') return control(body)
   if (path.startsWith('/api/logs')) {

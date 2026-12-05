@@ -67,6 +67,7 @@ fn routes(app: Arc<App>) -> Router {
     Router::new()
         .route("/api/state", get(state))
         .route("/api/history", get(history))
+        .route("/api/levels", get(levels))
         .route("/api/logs", get(logs))
         .route(
             "/api/control",
@@ -152,6 +153,18 @@ async fn state(State(app): Shared, headers: HeaderMap) -> Json<Value> {
         "auth": { "password_set": app.auth.password_set(), "logged_in": logged_in },
         "version": env!("CARGO_PKG_VERSION"),
     }))
+}
+
+/// Only the meters, small enough to ask for ten times a second: peak dBFS per channel (null is
+/// digital silence), inputs and outputs.
+async fn levels(State(app): Shared) -> Response {
+    match call(&app.options.audio_socket, &Request::Status {}).await {
+        Ok(pi_dante_control::Response { status: Some(a), .. }) => {
+            let peaks = |list: &[pi_dante_control::Channel]| list.iter().map(|c| c.peak_db.map(|d| (d * 10.0).round() / 10.0)).collect::<Vec<_>>();
+            Json(json!({ "rx": peaks(&a.rx), "tx": peaks(&a.tx) })).into_response()
+        }
+        _ => error(StatusCode::SERVICE_UNAVAILABLE, "the audio service is not running"),
+    }
 }
 
 /// `?since=<unix seconds>` returns only newer points.
@@ -458,6 +471,37 @@ mod tests {
         send(&e.app, "POST", "/api/logout", &c, "").await;
         let (s, ..) = send(&e.app, "POST", "/api/control", &c, r#"{"cmd":"restart"}"#).await;
         assert_eq!(s, 401);
+    }
+
+    #[tokio::test]
+    async fn levels_are_open_and_small() {
+        let e = env("levels", Some("correct horse"));
+        let (s, ..) = send(&e.app, "GET", "/api/levels", "", "").await;
+        assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
+        let status: control::AudioStatus = serde_json::from_value(json!({
+            "name": "pi", "version": "0", "tone": {"on": false, "hz": 1000.0, "dbfs": -9.0, "channels": []},
+            "sample_rate": 48000, "latency_ms": 10.0, "clock_ready": true, "uptime_s": 1,
+            "rx": [{"name": "01", "peak_db": -12.345}, {"name": "02", "peak_db": null}], "tx": [{"name": "01", "peak_db": -3.0}],
+            "usb": null, "devices": [{"name": "WING", "channels": ["01"]}],
+        }))
+        .unwrap();
+        let path = e.audio.clone();
+        tokio::spawn(async move {
+            control::serve(&path, move |_| {
+                let status = status.clone();
+                async move {
+                    control::Response {
+                        error: None,
+                        status: Some(status),
+                    }
+                }
+            })
+            .await
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let (s, _, b) = send(&e.app, "GET", "/api/levels", "", "").await;
+        assert_eq!(s, 200);
+        assert_eq!(serde_json::from_str::<Value>(&b).unwrap(), json!({"rx": [-12.3, null], "tx": [-3.0]}));
     }
 
     #[tokio::test]

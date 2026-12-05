@@ -133,7 +133,7 @@
     {#if !audio}
       <p class="notice border-l-bad" hidden={tab === 'observability'}>{t.audioDown}</p>
     {:else}
-      <div hidden={tab !== 'meters'}><Meters {audio} /></div>
+      <div hidden={tab !== 'meters'}><Meters {audio} visible={tab === 'meters'} /></div>
       <main class="grid gap-4" hidden={tab !== 'settings'}>
         <Settings {audio} {canEdit} {send} />
       </main>

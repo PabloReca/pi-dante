@@ -143,6 +143,12 @@ export interface LogLine {
 export const getState = (): Promise<State> => request('/api/state')
 export const getLogs = (since: number, until?: number, limit = 1000): Promise<{ lines: LogLine[]; limit: number }> =>
   request(`/api/logs?since=${since}${until === undefined ? '' : `&until=${until}`}&limit=${limit}`)
+/** Peak dBFS per channel; null is digital silence. */
+export interface Levels {
+  rx: (number | null)[]
+  tx: (number | null)[]
+}
+export const getLevels = (): Promise<Levels> => request('/api/levels')
 export const getHistory = (since = 0): Promise<History> => request(`/api/history?since=${since}`)
 export const login = (password: string) => request('/api/login', { password })
 export const logout = () => request('/api/logout', {})
