@@ -21,6 +21,9 @@ cat > "$OUT/guest.sh" <<G
 exec > $OUT/log 2>&1
 cd $ROOT
 ip link set lo up
+# The guest's / is the host's over 9p, where reading a recording while it still grows sometimes
+# fails with ENODATA (seen in CI, 2026-12): the test's files go to memory instead.
+mount -t tmpfs -o size=1G tmpfs /tmp
 ip link add net0 type dummy && ip addr add 10.9.0.1/24 dev net0 && ip link set net0 up multicast on
 ip route add default via 10.9.0.2 || true
 ok=0

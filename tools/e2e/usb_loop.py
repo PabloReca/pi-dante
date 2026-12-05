@@ -134,7 +134,8 @@ def main():
         try:
             data = path.read_bytes()
         except OSError:
-            # Seen once in CI (ENODATA), cause unknown: say what the file was on.
+            # ENODATA reading a growing file over 9p (vm.sh now puts /tmp in memory): say what
+            # the file was on, if it ever happens again.
             subprocess.run(f"findmnt -T {path}; stat {path}; dmesg | tail -20", shell=True)
             raise
         x.frombytes(data[: len(data) // 8 * 8])
